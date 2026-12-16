@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+
+vm.runInThisContext(fs.readFileSync(new URL("../vendor/proj4.js", import.meta.url), "utf8"));
+
+import { forward, inverse, convertPoint, gridInfo } from "../js/core/converter.js";
+import { parseAngle, parseProjected, readInputPair, splitPastedPair, formatSurveyCardinal } from "../js/core/formatters.js";
+import { buildDXF, parseDXF } from "../js/core/dxf.js";
+import { vincentyInverse, formatAzimuthDMS } from "../js/core/geodesy.js";
+import { gridForState } from "../js/data/states.js";
+import { REGISTRY, SYSTEM_ORDER } from "../js/data/systems.js";
+import { REF_POINTS, JUPEM_EXAMPLES, SYSTEM_BOUNDS } from "../js/data/validation-data.js";
+import { D2R } from "../js/core/ellipsoid.js";
+
+// 1. PROJ Reference Points (< 1 mm)
+for (const [sys, lat, lon, expE, expN] of REF_POINTS) {
+  const f = forward(sys, lat, lon, 0, { epoch: "2000" });
+  const err1 = Math.hypot(f.v[0] - expE, f.v[1] - expN) * 1000;
+  const err2 = Math.hypot(f.w[0] - expE, f.w[1] - expN) * 1000;
+  assert(err1 < 1.0, `${sys} Engine 1 err ${err1.toFixed(3)} mm >= 1 mm`);
+  assert(err2 < 1.0, `${sys} Proj4js err ${err2.toFixed(3)} mm >= 1 mm`);
+}
+console.log(`PASS: ${REF_POINTS.length} PROJ reference points (< 1 mm)`);
+
+// 2. JUPEM Circular 3/2009 Worked Examples (< 1 mm)
+for (const [sys, lat, lon, expE, expN, epoch, label] of JUPEM_EXAMPLES) {
+  const f = forward(sys, lat, lon, 0, { epoch });
+  const err = Math.hypot(f.v[0] - expE, f.v[1] - expN) * 1000;
+  assert(err < 1.0, `${label} err ${err.toFixed(3)} mm >= 1 mm`);
+}
+console.log(`PASS: ${JUPEM_EXAMPLES.length} JUPEM Circular 3/2009 examples (< 1 mm)`);
+
+// 3. All 13 Malaysian States + 3 Federal Territories
+const allStates = [
+  "Johor", "Kedah", "Perlis", "Kelantan", "Melaka", "Negeri Sembilan",
+  "Pahang", "Pulau Pinang", "Perak", "Selangor", "Terengganu",
+  "Kuala Lumpur", "Putrajaya", "Sabah", "Sarawak", "Labuan"
+];
+for (const st of allStates) {
+  const g = gridForState(st, st === "Sabah" || st === "Sarawak" || st === "Labuan" ? 115 : 101.5);
+  assert(g && REGISTRY[g], `Missing grid for state: ${st}`);
+}
+console.log(`PASS: All ${allStates.length} Malaysian states & FTs mapped`);
+
+// 4. User Sample 1 (Selangor Cassini + S./E. cardinal parsing)
+const lat1 = parseAngle(`2°55'06.4359"N`);
+const lon1 = parseAngle(`101°39'45.1650"E`);
+const e1 = parseProjected("E. 17315.029");
+const n1 = parseProjected("S. 84220.573");
+assert.equal(e1, 17315.029);
+assert.equal(n1, -84220.573);
+const res1 = convertPoint("geo", "cas_selangor", lat1, lon1, 70.564, { epoch: "2000" });
+assert(Math.hypot(res1.out[0] - e1, res1.out[1] - n1) * 1000 < 5, "Sample 1 within 5 mm");
+console.log("PASS: User Sample 1 (Selangor Cassini + S./E. parsing)");
+
+// 5. 3D Height transformation across Kertau -> RSO
+const kRes = convertPoint("kertau", "rso", 410267.2076, 347383.7054, 25.4, { epoch: "2000" });
+assert(Number.isFinite(kRes.hOut) && Math.abs(kRes.hOut - 25.4) > 0.1, "Kertau -> RSO transforms 3D height");
+const info = gridInfo("rso", 3.139, 101.6869, 100);
+assert(info.csf < info.k, "Elevation factor reduces CSF when h > 0");
+console.log(`PASS: 3D height propagation (25.4 m -> ${kRes.hOut.toFixed(3)} m) & CSF`);
+
+// 6. Axis order (N, E), survey cardinals, smart paste & DXF export
+assert.deepEqual(readInputPair(false, "S. 84220.573", "E. 17315.029", "ne"), [17315.029, -84220.573]);
+assert.deepEqual(readInputPair(false, "S. 84220.573", "E. 17315.029", "en"), [17315.029, -84220.573]);
+assert.equal(formatSurveyCardinal([17315.029, -84220.573]).replace(/\s+/g, " "), "S. 84220.573 E. 17315.029");
+assert.deepEqual(splitPastedPair("3.139, 101.6869"), ["3.139", "101.6869"]);
+const dxf = buildDXF([{ id: "P1", v: [17315.029, -84220.573], hOut: 70.564 }], false);
+assert(dxf.includes("POINT") && dxf.includes("17315.029") && dxf.includes("-84220.573") && dxf.includes("EOF"));
+const parsedDxf = parseDXF(dxf);
+assert(parsedDxf.length === 1 && parsedDxf[0][1] === "17315.029" && parsedDxf[0][2] === "-84220.573" && parsedDxf[0][3] === "70.564");
+console.log("PASS: Axis order (N, E), cardinals, smart paste, and DXF export/import");
+
+// 7. Vincenty GRS80 inverse distance & azimuth
+const vInv = vincentyInverse(2.9184544, 101.6625458, 2.9184336, 101.6624863);
+assert(vInv.distance > 6.5 && vInv.distance < 7.5, `Unexpected short traverse distance: ${vInv.distance}`);
+assert(Math.abs(((vInv.revAzimuth - vInv.fwdAzimuth + 360) % 360) - 180) < 0.01, "Back azimuth must be ~180° from forward");
+assert(formatAzimuthDMS(vInv.fwdAzimuth).includes("°"));
+console.log(`PASS: Vincenty GRS80 inverse (${vInv.distance.toFixed(4)} m, az ${formatAzimuthDMS(vInv.fwdAzimuth)})`);
+
+// 8. 100-point round-trip & dual-engine sweep across all 15 GDM2000 systems
+let seed = 12345;
+const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+let swept = 0;
+for (const id of SYSTEM_ORDER) {
+  const r = REGISTRY[id];
+  if ((!r.p && !r.st) || r.isCustom) continue;
+  const b = SYSTEM_BOUNDS[id] || [r.st.g2000[0] - 0.6, r.st.g2000[0] + 0.6, r.st.g2000[1] - 0.6, r.st.g2000[1] + 0.6];
+  for (let i = 0; i < 100; i++) {
+    const la = b[0] + rnd() * (b[1] - b[0]);
+    const lo = b[2] + rnd() * (b[3] - b[2]);
+    const f = forward(id, la, lo, 0, { epoch: "2000" });
+    const g = inverse(id, f.v[0], f.v[1], 0, { epoch: "2000" });
+    const rtMm = Math.hypot((g[0] - la) * 110574, (g[1] - lo) * 111320 * Math.cos(la * D2R)) * 1000;
+    assert(f.d < 1.0, `${id} engine diff ${f.d} mm >= 1 mm`);
+    assert(rtMm < 1.0, `${id} round-trip ${rtMm} mm >= 1 mm`);
+  }
+  swept++;
+}
+console.log(`PASS: 100-point round-trip & dual-engine sweep across ${swept} systems (< 1 mm)`);
