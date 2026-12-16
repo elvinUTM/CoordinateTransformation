@@ -1,0 +1,399 @@
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--acc);
+  color: var(--accT);
+  flex: none;
+}
+
+.bd {
+  display: inline-block;
+  border: 1px solid var(--line);
+  background: var(--bg-elev);
+  color: var(--mut);
+  border-radius: 6px;
+  font: 600 11px var(--mono);
+  padding: 2px 7px;
+}
+
+nav#tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+  background: var(--bg-elev);
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+nav#tabs button {
+  flex: 1;
+  margin: 0;
+  background: transparent;
+  color: var(--mut);
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 4px;
+  font: 600 12.5px var(--sans);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+nav#tabs button.on {
+  background: var(--card);
+  color: var(--acc);
+  box-shadow: var(--shadow);
+}
+
+.pane {
+  display: none;
+}
+
+.pane.on {
+  display: block;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 13px 14px;
+  margin-bottom: 10px;
+  box-shadow: var(--shadow);
+}
+
+.card.prim-card {
+  border-left: 3px solid var(--acc);
+}
+
+h2 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--mut);
+  margin: 0 0 8px;
+}
+
+label {
+  display: block;
+  font-size: 12.5px;
+  color: var(--mut);
+  margin: 6px 0 2px;
+}
+
+select,
+input,
+textarea {
+  width: 100%;
+  font: 13.5px var(--mono);
+  padding: 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.three {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.72fr;
+  gap: 8px;
+}
+
+button {
+  font: 600 13px var(--sans);
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--acc);
+  color: var(--accT);
+  cursor: pointer;
+  margin: 8px 6px 0 0;
+}
+
+button.g {
+  background: transparent;
+  color: var(--acc);
+  border: 1px solid var(--acc);
+}
+
+button.sm {
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.presets button {
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  border-radius: 14px;
+  background: var(--acc-soft);
+  color: var(--acc);
+  border: 1px solid transparent;
+}
+
+.presets button:hover {
+  border-color: var(--acc);
+}
+
+.pipeline {
+  margin-top: 8px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--acc-soft);
+  color: var(--ink);
+  font: 12px/1.4 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.row:first-child {
+  border-top: 0;
+}
+
+.nm {
+  font-weight: 600;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.nm small,
+.vv small,
+.note {
+  display: block;
+  font-weight: 400;
+  color: var(--mut);
+  font-size: 12px;
+}
+
+.vv {
+  text-align: right;
+  min-width: 0;
+}
+
+.mono {
+  font: 13px var(--mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.prim-card .vv .mono:first-child {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--acc);
+}
+
+.tag {
+  background: var(--acc);
+  color: var(--accT);
+  border-radius: 10px;
+  font: 600 10px var(--sans);
+  padding: 1px 7px;
+  margin-left: 6px;
+}
+
+.cp {
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  flex: none;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+  font-size: 13px;
+}
+
+.kv span:nth-child(odd) {
+  color: var(--mut);
+}
+
+.w {
+  color: var(--pin);
+}
+
+pre {
+  white-space: pre-wrap;
+  font: 12.5px/1.5 var(--mono);
+  margin: 6px 0 0;
+}
+
+.tw {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12.5px;
+}
+
+th {
+  text-align: left;
+  color: var(--mut);
+  font-weight: 600;
+  padding: 4px;
+  white-space: nowrap;
+}
+
+td {
+  padding: 2px;
+  border-top: 1px solid var(--line);
+}
+
+td input {
+  padding: 5px;
+  min-width: 68px;
+}
+
+td.n {
+  color: var(--mut);
+  padding: 0 4px;
+}
+
+td.oa,
+td.ob,
+td.oh {
+  font-family: var(--mono);
+  white-space: nowrap;
+  padding: 2px 6px;
+}
+
+td.od,
+td.os {
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+#tb tr,
+#tBody tr {
+  touch-action: pan-y;
+  transition: transform 0.18s ease, background-color 0.18s ease, opacity 0.18s ease;
+}
+
+#tb tr.swiping,
+#tBody tr.swiping {
+  transition: none;
+}
+
+#tb tr.swipe-del,
+#tBody tr.swipe-del {
+  background-color: rgba(220, 38, 38, 0.16);
+}
+
+.x {
+  margin: 0;
+  padding: 2px 7px;
+}
+
+.mt {
+  position: absolute;
+  z-index: 5;
+  left: 50px;
+  top: 8px;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: calc(100% - 64px);
+  background: color-mix(in srgb, var(--card) 88%, transparent);
+  backdrop-filter: blur(8px);
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.mt > * {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  width: auto;
+  color: var(--ink);
+}
+
+.mt input {
+  width: 210px;
+}
+
+.mt button {
+  margin: 0;
+  color: var(--accT);
+  background: var(--acc);
+}
+
+.mpos {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  background: var(--card);
+  color: var(--ink);
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px var(--mono);
+}
+
+.ol-scale-line {
+  left: auto;
+  right: 8px;
+  bottom: 8px;
+}
+
+.map-readout {
+  position: absolute;
+  left: 8px;
+  bottom: 34px;
+  z-index: 5;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font: 12px/1.4 var(--mono);
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow);
+  max-width: calc(100% - 140px);
+}

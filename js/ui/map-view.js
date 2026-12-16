@@ -1,0 +1,285 @@
+// OpenLayers map view: street/satellite basemap, Malaysian state outlines, draggable pin,
+// bulk point layer, address search (Nominatim), and zoom/center callbacks for URL state sync.
+
+import { STATE_POLYGONS } from "../data/states.js";
+
+export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initialBase = "osm", initialZoom = 6 }) {
+  const noop = {
+    pin() {},
+    fit() {},
+    setBase() {},
+    getBase() { return initialBase; },
+    getZoom() { return initialZoom; },
+    bulkClear() {},
+    bulkAdd() {},
+    bulkFit() {},
+    setTraverse() {},
+    clearTraverse() {},
+    setSightline() {},
+    clearSightline() {},
+    setDrawMode() {},
+    updateSize() {}
+  };
+
+  let drawSightlineMode = false;
+
+  const msgEl = document.getElementById("mapmsg");
+  const baseEl = document.getElementById("base");
+  const stvEl = document.getElementById("stv");
+
+  if (typeof globalThis.ol === "undefined") {
+    if (msgEl) {
+      msgEl.textContent = "OpenLayers failed to load. Coordinate math still works offline.";
+      msgEl.hidden = false;
+    }
+    return noop;
+  }
+
+  const ol = globalThis.ol;
+  try {
+    const makeXYZ = (url, attributions) => new ol.source.XYZ({ url, attributions, maxZoom: 19, crossOrigin: "anonymous" });
+    const sOSM = makeXYZ(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      "Tiles © Esri"
+    );
+    const sSAT = makeXYZ(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      "Imagery © Esri"
+    );
+
+    const lOSM = new ol.layer.Tile({ visible: initialBase !== "sat", source: sOSM });
+    const lSAT = new ol.layer.Tile({ visible: initialBase === "sat", source: sSAT });
+    if (baseEl) baseEl.value = initialBase === "sat" ? "sat" : "osm";
+
+    for (const src of [sOSM, sSAT]) {
+      src.on("tileloaderror", () => { if (msgEl) msgEl.hidden = false; });
+      src.on("tileloadend", () => { if (msgEl) msgEl.hidden = true; });
+    }
+
+    const vStates = new ol.source.Vector();
+    STATE_POLYGONS.forEach((st) => {
+      st.rings.forEach((ring) => {
+        vStates.addFeature(new ol.Feature(new ol.geom.Polygon([ring.map((c) => ol.proj.fromLonLat(c))])));
+      });
+    });
+    const lStates = new ol.layer.Vector({
+      source: vStates,
+      style: new ol.style.Style({
+        stroke: new ol.style.Stroke({ color: "rgba(11, 92, 74, 0.75)", width: 1.3 })
+      })
+    });
+
+    const pinFeature = new ol.Feature(new ol.geom.Point(ol.proj.fromLonLat([101.6869, 3.139])));
+    const lPin = new ol.layer.Vector({
+      source: new ol.source.Vector({ features: [pinFeature] }),
+      style: new ol.style.Style({
+        image: new ol.style.Circle({
+          radius: 8,
+          fill: new ol.style.Fill({ color: "#c2410c" }),
+          stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+        })
+      }),
+      zIndex: 9
+    });
+
+    const bulkSource = new ol.source.Vector();
+    const lBulk = new ol.layer.Vector({
+      source: bulkSource,
+      style: (f) =>
+        new ol.style.Style({
+          image: new ol.style.Circle({
+            radius: 5,
+            fill: new ol.style.Fill({ color: "#1d4ed8" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 })
+          }),
+          text: new ol.style.Text({
+            text: f.get("label"),
+            offsetY: -14,
+            font: "600 12px system-ui",
+            fill: new ol.style.Fill({ color: "#0b1f3a" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+          })
+        })
+    });
+
+    const travSource = new ol.source.Vector();
+    const lTrav = new ol.layer.Vector({
+      source: travSource,
+      style: (f) => {
+        const type = f.getGeometry().getType();
+        if (type === "LineString") {
+          return new ol.style.Style({
+            stroke: new ol.style.Stroke({ color: "#0b5c4a", width: 2.5 })
+          });
+        }
+        return new ol.style.Style({
+          image: new ol.style.Circle({
+            radius: 6,
+            fill: new ol.style.Fill({ color: "#0b5c4a" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 })
+          }),
+          text: new ol.style.Text({
+            text: f.get("label") || "",
+            offsetY: -15,
+            font: "700 12px system-ui",
+            fill: new ol.style.Fill({ color: "#0b5c4a" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+          })
+        });
+      },
+      zIndex: 7
+    });
+
+    const losSource = new ol.source.Vector();
+    const lLos = new ol.layer.Vector({
+      source: losSource,
+      style: new ol.style.Style({
+        stroke: new ol.style.Stroke({
+          color: "#dc2626",
+          width: 3,
+          lineDash: [8, 6]
+        })
+      }),
+      zIndex: 8
+    });
+
+    const map = new ol.Map({
+      target: "map",
+      layers: [lOSM, lSAT, lStates, lBulk, lTrav, lLos, lPin],
+      view: new ol.View({
+        center: ol.proj.fromLonLat([109.5, 4.2]),
+        zoom: Number.isFinite(initialZoom) ? initialZoom : 6,
+        maxZoom: 20
+      })
+    });
+
+    map.addControl(new ol.control.ScaleLine());
+    map.addControl(
+      new ol.control.MousePosition({
+        coordinateFormat: ol.coordinate.createStringXY(5),
+        projection: "EPSG:4326",
+        className: "mpos"
+      })
+    );
+
+    const translate = new ol.interaction.Translate({ features: new ol.Collection([pinFeature]) });
+    translate.on("translateend", () => {
+      const c = ol.proj.toLonLat(pinFeature.getGeometry().getCoordinates());
+      onPickGeo?.(c[1], c[0], false);
+    });
+    map.addInteraction(translate);
+
+    map.on("singleclick", (ev) => {
+      const c = ol.proj.toLonLat(ev.coordinate);
+      if (drawSightlineMode && onSightlinePick) {
+        onSightlinePick(c[1], c[0]);
+      } else {
+        onPickGeo?.(c[1], c[0], false);
+      }
+    });
+
+    map.getView().on("change:resolution", () => {
+      onViewChange?.({ zoom: Math.round(map.getView().getZoom() || 6), base: baseEl?.value || "osm" });
+    });
+
+    baseEl?.addEventListener("change", () => {
+      const isSat = baseEl.value === "sat";
+      lOSM.setVisible(!isSat);
+      lSAT.setVisible(isSat);
+      onViewChange?.({ zoom: Math.round(map.getView().getZoom() || 6), base: baseEl.value });
+    });
+
+    stvEl?.addEventListener("change", () => {
+      lStates.setVisible(stvEl.checked);
+    });
+
+    window.addEventListener("resize", () => map.updateSize());
+    setTimeout(() => map.updateSize(), 350);
+
+    return {
+      pin(g) {
+        pinFeature.getGeometry().setCoordinates(ol.proj.fromLonLat([g[1], g[0]]));
+      },
+      fit(g, targetZoom) {
+        const z = targetZoom ?? Math.max(map.getView().getZoom() || 6, 13);
+        map.getView().animate({
+          center: ol.proj.fromLonLat([g[1], g[0]]),
+          zoom: z,
+          duration: 280
+        });
+      },
+      setBase(b) {
+        if (baseEl) baseEl.value = b === "sat" ? "sat" : "osm";
+        lOSM.setVisible(b !== "sat");
+        lSAT.setVisible(b === "sat");
+      },
+      getBase() {
+        return baseEl?.value || "osm";
+      },
+      getZoom() {
+        return Math.round(map.getView().getZoom() || 6);
+      },
+      bulkClear() {
+        bulkSource.clear();
+      },
+      bulkAdd(g, label) {
+        const f = new ol.Feature(new ol.geom.Point(ol.proj.fromLonLat([g[1], g[0]])));
+        f.set("label", label);
+        bulkSource.addFeature(f);
+      },
+      bulkFit() {
+        if (bulkSource.getFeatures().length) {
+          map.getView().fit(bulkSource.getExtent(), { padding: [60, 60, 60, 60], maxZoom: 15, duration: 300 });
+        }
+      },
+      setTraverse(stations, fitView = true) {
+        travSource.clear();
+        if (!stations?.length) return;
+        const coords = stations.map((s) => ol.proj.fromLonLat([s.lon, s.lat]));
+        if (coords.length >= 2) {
+          travSource.addFeature(new ol.Feature(new ol.geom.LineString(coords)));
+        }
+        stations.forEach((s, i) => {
+          const f = new ol.Feature(new ol.geom.Point(coords[i]));
+          f.set("label", s.id || `STN${i + 1}`);
+          travSource.addFeature(f);
+        });
+        if (fitView) {
+          map.getView().fit(travSource.getExtent(), { padding: [70, 70, 70, 70], maxZoom: 18, duration: 300 });
+        }
+      },
+      clearTraverse() {
+        travSource.clear();
+      },
+      setSightline(p1, p2) {
+        losSource.clear();
+        if (!p1 || !p2) return;
+        const line = new ol.Feature(
+          new ol.geom.LineString([
+            ol.proj.fromLonLat([p1.lon, p1.lat]),
+            ol.proj.fromLonLat([p2.lon, p2.lat])
+          ])
+        );
+        losSource.addFeature(line);
+      },
+      clearSightline() {
+        losSource.clear();
+      },
+      setDrawMode(enabled) {
+        drawSightlineMode = Boolean(enabled);
+        const mapEl = document.getElementById("map");
+        if (mapEl) mapEl.style.cursor = drawSightlineMode ? "crosshair" : "";
+      },
+      updateSize() {
+        map.updateSize();
+      }
+    };
+  } catch (err) {
+    console.error("Map init error:", err);
+    if (msgEl) {
+      msgEl.textContent = `The map could not start: ${err.message}. Conversion still works.`;
+      msgEl.hidden = false;
+    }
+    return noop;
+  }
+}
