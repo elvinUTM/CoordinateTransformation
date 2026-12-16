@@ -132,13 +132,12 @@ export function buildPipeline(srcId, dstId) {
   const d = REGISTRY[dstId];
   if (!s || !d) return "";
   if (srcId === dstId) return `${s.name} (identity)`;
-  const steps = [s.id === "geo" ? "GDM2000 / WGS84 (lat, lon, h)" : s.name];
-  if (s.legacy) steps.push(s.datum, "GDM2000 / WGS84 (3D Helmert)");
-  else if (srcId !== "geo" && dstId !== "geo") steps.push("GDM2000 (lat, lon, h)");
+  const steps = [s.id === "geo" ? "WGS 84 (lat, lon, h)" : s.name];
+  if (s.legacy) steps.push(s.datum, "WGS 84 / GDM2000 (3D Helmert)");
+  else if (srcId !== "geo" && dstId !== "geo") steps.push("WGS 84 / GDM2000");
   if (d.legacy && dstId !== "geo") steps.push(d.datum);
   if (dstId !== "geo") steps.push(d.name);
-  else if (s.legacy) steps.push("GDM2000 / WGS84 (lat, lon, h)");
-  else steps.push("GDM2000 / WGS84 (lat, lon, h)");
+  else steps.push("WGS 84 (lat, lon, h)");
   return steps.join(" → ");
 }
 

@@ -15,13 +15,13 @@ function register(sys) {
 
 register({
   id: "geo",
-  name: "GDM2000 / WGS84 Geographic (Lat/Lon)",
+  name: "WGS 84 — Geographic (Lat/Lon)",
   grp: "Geographic",
-  datum: "GDM2000 / WGS84",
-  epsg: "EPSG:4742 / 4326",
+  datum: "WGS 84",
+  epsg: "EPSG:4326",
   unit: "deg",
   geo: true,
-  desc: "Latitude, Longitude (GRS80 / WGS84 ellipsoids, sub-cm difference)."
+  desc: "Latitude, Longitude (WGS 84 / GRS80 ellipsoids, sub-cm difference)."
 });
 
 const UTM_ZONES = [
@@ -34,9 +34,9 @@ const UTM_ZONES = [
 for (const z of UTM_ZONES) {
   register({
     id: z.id,
-    name: `GDM2000 / UTM ${z.zone}N`,
+    name: `WGS 84 / UTM ${z.zone}N`,
     grp: "UTM",
-    datum: "GDM2000",
+    datum: "WGS 84",
     epsg: z.epsg,
     unit: "m",
     desc: `Transverse Mercator, lon0 ${z.lon0}E, k0 0.9996, FE 500000`,
@@ -46,7 +46,7 @@ for (const z of UTM_ZONES) {
 
 register({
   id: "rso",
-  name: "GDM2000 / Peninsula RSO (EPSG:3375)",
+  name: "Peninsula RSO (GDM2000 · EPSG:3375)",
   grp: "Skew grids (RSO and BRSO)",
   datum: "GDM2000",
   epsg: "EPSG:3375",
@@ -57,7 +57,7 @@ register({
 
 register({
   id: "brso",
-  name: "GDM2000 / East Malaysia BRSO (EPSG:3376)",
+  name: "East Malaysia BRSO (GDM2000 · EPSG:3376)",
   grp: "Skew grids (RSO and BRSO)",
   datum: "GDM2000",
   epsg: "EPSG:3376",
@@ -69,7 +69,7 @@ register({
 for (const st of STATE_ORIGINS) {
   register({
     id: st.id,
-    name: `GDM2000 / ${st.name} Grid`,
+    name: `${st.name} Grid (GDM2000)`,
     grp: "State grids (Cassini-Soldner)",
     datum: "GDM2000",
     epsg: "JUPEM Cassini",
