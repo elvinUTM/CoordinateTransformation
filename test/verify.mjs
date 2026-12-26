@@ -8,6 +8,7 @@ import { forward, inverse, convertPoint, gridInfo } from "../js/core/converter.j
 import { parseAngle, parseProjected, readInputPair, splitPastedPair, formatSurveyCardinal } from "../js/core/formatters.js";
 import { buildDXF, parseDXF } from "../js/core/dxf.js";
 import { vincentyInverse, formatAzimuthDMS } from "../js/core/geodesy.js";
+import { parseSGF, sampleGeoid } from "../js/core/geoid.js";
 import { gridForState } from "../js/data/states.js";
 import { REGISTRY, SYSTEM_ORDER } from "../js/data/systems.js";
 import { REF_POINTS, JUPEM_EXAMPLES, SYSTEM_BOUNDS } from "../js/data/validation-data.js";
@@ -92,7 +93,11 @@ console.log(`PASS: Vincenty GRS80 inverse (${vInv.distance.toFixed(4)} m, az ${f
 const EXTRA_BOUNDS = {
   kertau: [1.3, 6.7, 99.7, 104.5],
   timbalai: [4.0, 7.3, 115.0, 119.2],
-  timbalai_swk: [0.9, 5.0, 109.6, 115.5]
+  timbalai_swk: [0.9, 5.0, 109.6, 115.5],
+  old_cas_sel: [2.7, 3.8, 100.8, 101.9],
+  old_cas_nsm: [2.0, 3.3, 101.6, 102.6],
+  old_cas_prks: [3.8, 5.1, 100.5, 101.4],
+  old_cas_prku: [4.5, 5.8, 100.4, 101.4]
 };
 let seed = 12345;
 const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
@@ -135,3 +140,14 @@ for (const [sysId, [latG, lonG, hG], [expLat, expLon, expH]] of box2Examples) {
   assert(rtMm < 0.01, `${sysId} Box 2 round-trip err ${rtMm} mm`);
 }
 console.log(`PASS: All ${box2Examples.length} JUPEM PKPUP 3/2021 Box 2 Bursa-Wolf 7-param worked examples (< 2 mm)`);
+
+// 10. Offline WMGEOID04 geoid grid (vendor/wmgeoid04.sgf)
+const sgfBuf = fs.readFileSync(new URL("../vendor/wmgeoid04.sgf", import.meta.url));
+const sgfGrid = parseSGF(sgfBuf.buffer.slice(sgfBuf.byteOffset, sgfBuf.byteOffset + sgfBuf.byteLength));
+const nKL = sampleGeoid(sgfGrid, 3.139, 101.6869);
+const nPen = sampleGeoid(sgfGrid, 5.4141, 100.3288);
+const nJB = sampleGeoid(sgfGrid, 1.4927, 103.7414);
+assert(nKL != null && nKL > -5 && nKL < 0, `Unexpected KL geoid N: ${nKL}`);
+assert(nPen != null && nPen < -8 && nPen > -15, `Unexpected Penang geoid N: ${nPen}`);
+assert(nJB != null && nJB > 5 && nJB < 12, `Unexpected JB geoid N: ${nJB}`);
+console.log(`PASS: WMGEOID04 geoid grid (KL=${nKL.toFixed(2)}m, Penang=${nPen.toFixed(2)}m, JB=${nJB.toFixed(2)}m)`);

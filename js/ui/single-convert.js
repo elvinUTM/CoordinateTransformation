@@ -15,7 +15,8 @@ import {
   splitPastedPair,
   parseAngle
 } from "../core/formatters.js";
-import { fetchElevation } from "../core/geodesy.js?v=4";
+import { fetchElevation } from "../core/geodesy.js?v=5";
+import { getGeoidN } from "../core/geoid.js?v=5";
 
 export function initSingleConverter({ mapView, getContext, onStateSync }) {
   const el = (id) => document.getElementById(id);
@@ -144,12 +145,19 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     const dstOut = forward(dstId, geo[0], geo[1], geo[2], ctx);
     const kh = gridInfo(isGeoSystem(dstId) ? "rso" : dstId, geo[0], geo[1], geo[2], ctx).kh;
     const inMy = inMalaysia(geo[0], geo[1]);
+    const hInVal = parseFloat(hEl.value) || 0;
+    const geoidN = getGeoidN(geo[0], geo[1]);
+    const geoidRow =
+      geoidN != null
+        ? `<span>MyGEOID (WMGEOID04)</span><span class="mono">N ${geoidN >= 0 ? "+" : ""}${geoidN.toFixed(3)} m · RL ${(hInVal - geoidN).toFixed(3)} m</span>`
+        : "";
 
     siteEl.innerHTML = `
       <span>Location</span><span>${detectedState || (inMy ? "Malaysian waters / outside state polygon" : "Outside Malaysia")}${viaLabel ? ` (${viaLabel})` : ""}</span>
       <span>Recommended grid</span><span>${stGrid && REGISTRY[stGrid] ? `${REGISTRY[stGrid].name} <button class="g sm" id="useStGrid" data-grid="${stGrid}" type="button">Use</button>` : "n/a"}</span>
       <span>Natural UTM zone</span><span>${utmZone}N (CM ${utmZone * 6 - 183}°E)</span>
-      <span>Height (in → out)</span><span>${(parseFloat(hEl.value) || 0).toFixed(3)} m → ${dstOut.hOut.toFixed(3)} m (k<sub>h</sub> ${kh.toFixed(7)})</span>
+      <span>Height (in → out)</span><span>${hInVal.toFixed(3)} m → ${dstOut.hOut.toFixed(3)} m (k<sub>h</sub> ${kh.toFixed(7)})</span>
+      ${geoidRow}
       <span>Magnetic declination</span><span>${decl}</span>
       <span>Decimal degrees (DD)</span><span class="mono">${geo[0].toFixed(7)}, ${geo[1].toFixed(7)}</span>
       <span>DMS</span><span class="mono">${formatDMS(geo[0], "N", "S")} ${formatDMS(geo[1], "E", "W")}</span>

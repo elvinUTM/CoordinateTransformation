@@ -3,7 +3,7 @@
 
 import { STATE_POLYGONS } from "../data/states.js";
 
-export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initialBase = "osm", initialZoom = 6 }) {
+export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onViewChange, initialBase = "osm", initialZoom = 6 }) {
   const noop = {
     pin() {},
     fit() {},
@@ -18,10 +18,15 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
     setSightline() {},
     clearSightline() {},
     setDrawMode() {},
+    setMeasureMode() {},
+    setMeasureGeometry() {},
+    loadKML() { return 0; },
+    clearKML() {},
     updateSize() {}
   };
 
   let drawSightlineMode = false;
+  let measureMode = false;
 
   const msgEl = document.getElementById("mapmsg");
   const baseEl = document.getElementById("base");
@@ -148,9 +153,60 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
       zIndex: 8
     });
 
+    const measSource = new ol.source.Vector();
+    const lMeas = new ol.layer.Vector({
+      source: measSource,
+      style: (f) => {
+        const type = f.getGeometry().getType();
+        if (type === "Polygon") {
+          return new ol.style.Style({
+            fill: new ol.style.Fill({ color: "rgba(217, 119, 6, 0.2)" }),
+            stroke: new ol.style.Stroke({ color: "#d97706", width: 2.5 })
+          });
+        }
+        if (type === "LineString") {
+          return new ol.style.Style({
+            stroke: new ol.style.Stroke({ color: "#d97706", width: 2.5, lineDash: [6, 4] })
+          });
+        }
+        return new ol.style.Style({
+          image: new ol.style.Circle({
+            radius: 5,
+            fill: new ol.style.Fill({ color: "#d97706" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 })
+          }),
+          text: new ol.style.Text({
+            text: f.get("label") || "",
+            offsetY: -13,
+            font: "700 11px system-ui",
+            fill: new ol.style.Fill({ color: "#78350f" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+          })
+        });
+      },
+      zIndex: 8
+    });
+
+    const kmlSource = new ol.source.Vector();
+    let kmlColor = "#2563eb";
+    const lKml = new ol.layer.Vector({
+      source: kmlSource,
+      style: () =>
+        new ol.style.Style({
+          fill: new ol.style.Fill({ color: `${kmlColor}33` }),
+          stroke: new ol.style.Stroke({ color: kmlColor, width: 2.5 }),
+          image: new ol.style.Circle({
+            radius: 5,
+            fill: new ol.style.Fill({ color: kmlColor }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 })
+          })
+        }),
+      zIndex: 6
+    });
+
     const map = new ol.Map({
       target: "map",
-      layers: [lOSM, lSAT, lTER, lStates, lBulk, lTrav, lLos, lPin],
+      layers: [lOSM, lSAT, lTER, lStates, lKml, lBulk, lTrav, lLos, lMeas, lPin],
       view: new ol.View({
         center: ol.proj.fromLonLat([109.5, 4.2]),
         zoom: Number.isFinite(initialZoom) ? initialZoom : 6,
@@ -176,7 +232,9 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
 
     map.on("singleclick", (ev) => {
       const c = ol.proj.toLonLat(ev.coordinate);
-      if (drawSightlineMode && onSightlinePick) {
+      if (measureMode && onMeasurePick) {
+        onMeasurePick(c[1], c[0]);
+      } else if (drawSightlineMode && onSightlinePick) {
         onSightlinePick(c[1], c[0]);
       } else {
         onPickGeo?.(c[1], c[0], false);
@@ -281,7 +339,44 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
       setDrawMode(enabled) {
         drawSightlineMode = Boolean(enabled);
         const mapEl = document.getElementById("map");
-        if (mapEl) mapEl.style.cursor = drawSightlineMode ? "crosshair" : "";
+        if (mapEl) mapEl.style.cursor = drawSightlineMode || measureMode ? "crosshair" : "";
+      },
+      setMeasureMode(enabled) {
+        measureMode = Boolean(enabled);
+        const mapEl = document.getElementById("map");
+        if (mapEl) mapEl.style.cursor = drawSightlineMode || measureMode ? "crosshair" : "";
+      },
+      setMeasureGeometry(pts, mode) {
+        measSource.clear();
+        if (!pts?.length) return;
+        const coords = pts.map((p) => ol.proj.fromLonLat([p.lon, p.lat]));
+        if (mode === "area" && coords.length >= 3) {
+          measSource.addFeature(new ol.Feature(new ol.geom.Polygon([[...coords, coords[0]]])));
+        } else if (coords.length >= 2) {
+          measSource.addFeature(new ol.Feature(new ol.geom.LineString(coords)));
+        }
+        pts.forEach((_, i) => {
+          const f = new ol.Feature(new ol.geom.Point(coords[i]));
+          f.set("label", mode === "area" ? `C${i + 1}` : `P${i + 1}`);
+          measSource.addFeature(f);
+        });
+      },
+      loadKML(kmlText, color = "#2563eb") {
+        kmlColor = color;
+        kmlSource.clear();
+        const fmt = new ol.format.KML({ extractStyles: false });
+        const features = fmt.readFeatures(kmlText, {
+          dataProjection: "EPSG:4326",
+          featureProjection: "EPSG:3857"
+        });
+        if (features.length) {
+          kmlSource.addFeatures(features);
+          map.getView().fit(kmlSource.getExtent(), { padding: [60, 60, 60, 60], maxZoom: 18, duration: 300 });
+        }
+        return features.length;
+      },
+      clearKML() {
+        kmlSource.clear();
       },
       updateSize() {
         map.updateSize();

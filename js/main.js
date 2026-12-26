@@ -4,11 +4,13 @@
 import { buildSelectOptionsHTML, REGISTRY } from "./data/systems.js";
 import { stateAt, gridForState } from "./data/states.js";
 import { forward } from "./core/converter.js";
-import { createMapView } from "./ui/map-view.js?v=4";
-import { createMap3D } from "./ui/map-3d.js?v=4";
-import { initSingleConverter } from "./ui/single-convert.js?v=4";
-import { initBulkTable } from "./ui/bulk-table.js?v=4";
-import { initTraverseTool } from "./ui/traverse-line.js?v=4";
+import { loadGeoid, getGeoidN } from "./core/geoid.js?v=5";
+import { createMapView } from "./ui/map-view.js?v=5";
+import { createMap3D } from "./ui/map-3d.js?v=5";
+import { initSingleConverter } from "./ui/single-convert.js?v=5";
+import { initBulkTable } from "./ui/bulk-table.js?v=5";
+import { initTraverseTool } from "./ui/traverse-line.js?v=5";
+import { initLotTools } from "./ui/lot-tools.js?v=5";
 
 function readHashState() {
   const hash = window.location.hash.replace(/^#/, "");
@@ -121,6 +123,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let singleConv = null;
   let travTool = null;
+  let lotTools = null;
   let is3D = false;
 
   function updateMapReadout(lat, lon, h = null) {
@@ -133,7 +136,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const ne = el("axord")?.value === "ne";
     const coordStr = ne ? `N ${g[1].toFixed(3)}  E ${g[0].toFixed(3)}` : `E ${g[0].toFixed(3)}  N ${g[1].toFixed(3)}`;
     const hVal = h != null && Number.isFinite(h) ? h : (parseFloat(el("h")?.value) || 0);
-    ro.innerHTML = `<b>WGS 84:</b> ${lat.toFixed(7)}, ${lon.toFixed(7)}<br><b>${label}:</b> ${coordStr}<br><b>Height:</b> ${hVal.toFixed(3)} m`;
+    const geoidN = getGeoidN(lat, lon);
+    const nStr = geoidN != null ? ` · N ${geoidN >= 0 ? "+" : ""}${geoidN.toFixed(2)} m` : "";
+    ro.innerHTML = `<b>WGS 84:</b> ${lat.toFixed(7)}, ${lon.toFixed(7)}<br><b>${label}:</b> ${coordStr}<br><b>Height:</b> ${hVal.toFixed(3)} m${nStr}`;
     ro.hidden = false;
   }
 
@@ -154,6 +159,7 @@ document.addEventListener("DOMContentLoaded", () => {
       updateMapReadout(lat, lon);
     },
     onSightlinePick: (lat, lon) => travTool?.handleMapPick(lat, lon),
+    onMeasurePick: (lat, lon) => lotTools?.handleMapPick(lat, lon),
     onViewChange: ({ zoom, base }) => {
       urlState.zoom = zoom;
       urlState.base = base;
@@ -176,6 +182,10 @@ document.addEventListener("DOMContentLoaded", () => {
     setSightline(p1, p2) { mapView2D.setSightline(p1, p2); map3D.setSightline(p1, p2); },
     clearSightline() { mapView2D.clearSightline(); map3D.clearSightline(); },
     setDrawMode(en) { mapView2D.setDrawMode(en); map3D.setDrawMode(en); },
+    setMeasureMode(en) { mapView2D.setMeasureMode(en); },
+    setMeasureGeometry(pts, mode) { mapView2D.setMeasureGeometry(pts, mode); },
+    loadKML(txt, color) { return mapView2D.loadKML(txt, color); },
+    clearKML() { mapView2D.clearKML(); },
     updateSize() { mapView2D.updateSize(); map3D.resize(); }
   };
 
@@ -233,6 +243,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initBulkTable({ mapView, getContext });
   travTool = initTraverseTool({ mapView, getContext });
+  lotTools = initLotTools({ mapView, getContext });
+
+  // Load offline WMGEOID04 geoid grid and refresh readout when ready
+  loadGeoid("vendor/wmgeoid04.sgf").then((g) => {
+    if (g) singleConv?.update(false);
+  });
 
   // Tabs
   document.querySelectorAll("#tabs button").forEach((btn) => {

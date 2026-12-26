@@ -226,6 +226,27 @@ register({
   desc: "1997 East Malaysia GPS Network via JUPEM 7-parameter Bursa-Wolf"
 });
 
+// Old Cassini grids (with legacy false origin shifts from CoordSystemParamList.json; tY=FE, tX=FN)
+const OLD_CASSINI = [
+  { id: "old_cas_sel", name: "Old Cassini — Selangor, KL & Putrajaya", lat0: 3.68010494444725, lon0: 101.5068016111139, fe: -21759.673, fn: 55960.196 },
+  { id: "old_cas_nsm", name: "Old Cassini — N. Sembilan & Melaka", lat0: 2.7121205000028064, lon0: 101.93970269444725, fe: -240.8246, fn: -949.3522 },
+  { id: "old_cas_prks", name: "Old Cassini — Perak Selatan", lat0: 4.859068027780583, lon0: 100.81540844444724, fe: -2.134, fn: 133454.876 },
+  { id: "old_cas_prku", name: "Old Cassini — Perak Utara", lat0: 4.859068027780583, lon0: 100.81540844444724, fe: -1.767, fn: 133455.013 }
+];
+
+for (const oc of OLD_CASSINI) {
+  register({
+    id: oc.id,
+    name: oc.name,
+    grp: "Old Cassini (Legacy Shifts)",
+    datum: "GDM2000 (Old Origin)",
+    epsg: "Old Cassini",
+    unit: "m",
+    p: cassMake(oc.lat0, oc.lon0, oc.fe, oc.fn),
+    desc: `Legacy shift FE ${oc.fe} m, FN ${oc.fn} m`
+  });
+}
+
 export function buildSelectOptionsHTML() {
   let html = "";
   const seen = [];
