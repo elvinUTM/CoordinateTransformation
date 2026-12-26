@@ -95,3 +95,22 @@ export function sampleSegment(lat1, lon1, lat2, lon2, count = 16) {
   }
   return pts;
 }
+
+/**
+ * Fetch approximate ground elevation (metres above MSL, Copernicus DEM) for [lat, lon].
+ * Returns null if offline or unavailable.
+ */
+export async function fetchElevation(lat, lon) {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return null;
+  try {
+    const resp = await fetch(
+      `https://api.open-meteo.com/v1/elevation?latitude=${lat.toFixed(6)}&longitude=${lon.toFixed(6)}`
+    );
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const val = Array.isArray(data.elevation) ? data.elevation[0] : null;
+    return Number.isFinite(val) ? val : null;
+  } catch (_) {
+    return null;
+  }
+}

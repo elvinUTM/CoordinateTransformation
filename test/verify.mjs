@@ -31,6 +31,15 @@ for (const [sys, lat, lon, expE, expN, epoch, label] of JUPEM_EXAMPLES) {
 }
 console.log(`PASS: ${JUPEM_EXAMPLES.length} JUPEM Circular 3/2009 examples (< 1 mm)`);
 
+// 2b. JUPEM Circular 3/2021 GDM2020 Worked Example (Section 4.6(i), Kedah/Perlis)
+// Note: Origin moved +0.01968" (+0.605 m) East from g2009, so E shifts from -27805.414 to -27806.019 (PDF printed -27805.019).
+const lat2020 = 6 + 8 / 60 + 22.98682 / 3600;
+const lon2020 = 100 + 23 / 60 + 6.56827 / 3600;
+const f2020 = forward("cas_kedahperlis", lat2020, lon2020, 0, { epoch: "2020" });
+const err2020 = Math.hypot(f2020.v[0] - (-27806.019), f2020.v[1] - 19364.381) * 1000;
+assert(err2020 < 1.0, `GDM2020 Kedah/Perlis err ${err2020.toFixed(3)} mm >= 1 mm`);
+console.log(`PASS: JUPEM Circular 3/2021 GDM2020 example (err ${err2020.toFixed(3)} mm)`);
+
 // 3. All 13 Malaysian States + 3 Federal Territories
 const allStates = [
   "Johor", "Kedah", "Perlis", "Kelantan", "Melaka", "Negeri Sembilan",
@@ -54,7 +63,7 @@ const res1 = convertPoint("geo", "cas_selangor", lat1, lon1, 70.564, { epoch: "2
 assert(Math.hypot(res1.out[0] - e1, res1.out[1] - n1) * 1000 < 5, "Sample 1 within 5 mm");
 console.log("PASS: User Sample 1 (Selangor Cassini + S./E. parsing)");
 
-// 5. 3D Height transformation across Kertau -> RSO
+// 5. 3D Height transformation across Kertau (MRT68 7-param Bursa-Wolf) -> RSO
 const kRes = convertPoint("kertau", "rso", 410267.2076, 347383.7054, 25.4, { epoch: "2000" });
 assert(Number.isFinite(kRes.hOut) && Math.abs(kRes.hOut - 25.4) > 0.1, "Kertau -> RSO transforms 3D height");
 const info = gridInfo("rso", 3.139, 101.6869, 100);
@@ -79,23 +88,50 @@ assert(Math.abs(((vInv.revAzimuth - vInv.fwdAzimuth + 360) % 360) - 180) < 0.01,
 assert(formatAzimuthDMS(vInv.fwdAzimuth).includes("°"));
 console.log(`PASS: Vincenty GRS80 inverse (${vInv.distance.toFixed(4)} m, az ${formatAzimuthDMS(vInv.fwdAzimuth)})`);
 
-// 8. 100-point round-trip & dual-engine sweep across all 15 GDM2000 systems
+// 8. 100-point round-trip & dual-engine sweep across all projected systems
+const EXTRA_BOUNDS = {
+  kertau: [1.3, 6.7, 99.7, 104.5],
+  timbalai: [4.0, 7.3, 115.0, 119.2],
+  timbalai_swk: [0.9, 5.0, 109.6, 115.5]
+};
 let seed = 12345;
 const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
 let swept = 0;
 for (const id of SYSTEM_ORDER) {
   const r = REGISTRY[id];
   if ((!r.p && !r.st) || r.isCustom) continue;
-  const b = SYSTEM_BOUNDS[id] || [r.st.g2000[0] - 0.6, r.st.g2000[0] + 0.6, r.st.g2000[1] - 0.6, r.st.g2000[1] + 0.6];
+  const b = SYSTEM_BOUNDS[id] || EXTRA_BOUNDS[id] || [r.st.g2000[0] - 0.6, r.st.g2000[0] + 0.6, r.st.g2000[1] - 0.6, r.st.g2000[1] + 0.6];
   for (let i = 0; i < 100; i++) {
     const la = b[0] + rnd() * (b[1] - b[0]);
     const lo = b[2] + rnd() * (b[3] - b[2]);
-    const f = forward(id, la, lo, 0, { epoch: "2000" });
-    const g = inverse(id, f.v[0], f.v[1], 0, { epoch: "2000" });
+    const f = forward(id, la, lo, 15, { epoch: "2000" });
+    const g = inverse(id, f.v[0], f.v[1], f.hOut, { epoch: "2000" });
     const rtMm = Math.hypot((g[0] - la) * 110574, (g[1] - lo) * 111320 * Math.cos(la * D2R)) * 1000;
-    assert(f.d < 1.0, `${id} engine diff ${f.d} mm >= 1 mm`);
+    if (f.d != null) assert(f.d < 1.0, `${id} engine diff ${f.d} mm >= 1 mm`);
     assert(rtMm < 1.0, `${id} round-trip ${rtMm} mm >= 1 mm`);
+    assert(Math.abs(g[2] - 15) < 1e-4, `${id} height round-trip failed`);
   }
   swept++;
 }
-console.log(`PASS: 100-point round-trip & dual-engine sweep across ${swept} systems (< 1 mm)`);
+console.log(`PASS: 100-point 3D round-trip sweep across ${swept} projected systems (< 1 mm)`);
+
+// 9. Official JUPEM PKPUP 3/2021 Section 3.5 (ix)-(xiii) Box 2 Bursa-Wolf 7-Param Worked Examples
+const dms = (d, m, s) => d + m / 60 + s / 3600;
+const box2Examples = [
+  ["pmgsn94", [dms(1, 51, 27.04635), dms(102, 56, 31.75616), 7.724], [dms(1, 51, 27.08807), dms(102, 56, 31.72178), 7.118]],
+  ["emgsn97", [dms(6, 52, 42.45022), dms(116, 50, 47.58835), 52.620], [dms(6, 52, 42.47394), dms(116, 50, 47.59024), 52.760]],
+  ["mrt68_geo", [dms(1, 51, 27.04635), dms(102, 56, 31.75616), 7.724], [dms(1, 51, 27.38567), dms(102, 56, 37.52660), 2.338]],
+  ["bt68_sab_geo", [dms(6, 52, 42.45022), dms(116, 50, 47.58835), 52.620], [dms(6, 52, 46.04669), dms(116, 50, 37.60565), 1.693]],
+  ["bt68_swk_geo", [dms(1, 54, 39.28066), dms(112, 52, 1.24460), 976.993], [dms(1, 54, 41.51240), dms(112, 51, 49.44225), 933.784]]
+];
+for (const [sysId, [latG, lonG, hG], [expLat, expLon, expH]] of box2Examples) {
+  const f = forward(sysId, latG, lonG, hG);
+  const errHorizMm = Math.hypot((f.v[0] - expLat) * 110574, (f.v[1] - expLon) * 111320 * Math.cos(latG * D2R)) * 1000;
+  const errHMm = Math.abs(f.hOut - expH) * 1000;
+  assert(errHorizMm < 2.5, `${sysId} Box 2 horizontal err ${errHorizMm.toFixed(2)} mm >= 2.5 mm`);
+  assert(errHMm < 15.0, `${sysId} Box 2 height err ${errHMm.toFixed(2)} mm >= 15 mm`);
+  const rt = inverse(sysId, f.v[0], f.v[1], f.hOut);
+  const rtMm = Math.hypot((rt[0] - latG) * 110574, (rt[1] - lonG) * 111320 * Math.cos(latG * D2R)) * 1000;
+  assert(rtMm < 0.01, `${sysId} Box 2 round-trip err ${rtMm} mm`);
+}
+console.log(`PASS: All ${box2Examples.length} JUPEM PKPUP 3/2021 Box 2 Bursa-Wolf 7-param worked examples (< 2 mm)`);

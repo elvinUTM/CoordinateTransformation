@@ -57,6 +57,62 @@ export function shiftDatum3(lat, lon, h, srcEll, dstEll, [dX, dY, dZ]) {
   return cartesianToGeodetic(X + dX, Y + dY, Z + dZ, dstEll);
 }
 
+const AS2R = Math.PI / (180 * 3600);
+
+/**
+ * JUPEM PKPUP 3/2021 Eq 3.2.2 7-parameter Bursa-Wolf datum transformation factory.
+ * params = [dX (m), dY (m), dZ (m), Rx (arcsec), Ry (arcsec), Rz (arcsec), dL (ppm)]
+ * dir = "toGdm" (params map local -> GDM2000) or "fromGdm" (params map GDM2000 -> local).
+ * Uses exact 3x3 matrix inversion for the reverse direction so round-trip error is 0.000 mm.
+ */
+export function makeBursaWolf7([dX, dY, dZ, rxAs, ryAs, rzAs, dLppm], localEll, geocentricEll = GRS80, dir = "toGdm") {
+  const rx = rxAs * AS2R;
+  const ry = ryAs * AS2R;
+  const rz = rzAs * AS2R;
+  const s = 1 + dLppm * 1e-6;
+  const M = [
+    [s, rz, -ry],
+    [-rz, s, rx],
+    [ry, -rx, s]
+  ];
+  const det =
+    M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) -
+    M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) +
+    M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+  const invM = [
+    [(M[1][1] * M[2][2] - M[1][2] * M[2][1]) / det, (M[0][2] * M[2][1] - M[0][1] * M[2][2]) / det, (M[0][1] * M[1][2] - M[0][2] * M[1][1]) / det],
+    [(M[1][2] * M[2][0] - M[1][0] * M[2][2]) / det, (M[0][0] * M[2][2] - M[0][2] * M[2][0]) / det, (M[0][2] * M[1][0] - M[0][0] * M[1][2]) / det],
+    [(M[1][0] * M[2][1] - M[1][1] * M[2][0]) / det, (M[0][1] * M[2][0] - M[0][0] * M[2][1]) / det, (M[0][0] * M[1][1] - M[0][1] * M[1][0]) / det]
+  ];
+
+  const fwdVec = ([X, Y, Z]) => [
+    dX + M[0][0] * X + M[0][1] * Y + M[0][2] * Z,
+    dY + M[1][0] * X + M[1][1] * Y + M[1][2] * Z,
+    dZ + M[2][0] * X + M[2][1] * Y + M[2][2] * Z
+  ];
+  const invVec = ([X, Y, Z]) => {
+    const uX = X - dX, uY = Y - dY, uZ = Z - dZ;
+    return [
+      invM[0][0] * uX + invM[0][1] * uY + invM[0][2] * uZ,
+      invM[1][0] * uX + invM[1][1] * uY + invM[1][2] * uZ,
+      invM[2][0] * uX + invM[2][1] * uY + invM[2][2] * uZ
+    ];
+  };
+
+  return {
+    toGdm(lat, lon, h = 0) {
+      const v = geodeticToCartesian(lat, lon, h, localEll);
+      const [Xg, Yg, Zg] = dir === "toGdm" ? fwdVec(v) : invVec(v);
+      return cartesianToGeodetic(Xg, Yg, Zg, geocentricEll);
+    },
+    fromGdm(lat, lon, h = 0) {
+      const v = geodeticToCartesian(lat, lon, h, geocentricEll);
+      const [Xl, Yl, Zl] = dir === "fromGdm" ? fwdVec(v) : invVec(v);
+      return cartesianToGeodetic(Xl, Yl, Zl, localEll);
+    }
+  };
+}
+
 /**
  * Mean radius of curvature R_alpha = sqrt(rho * nu) at latitude (deg) on GRS80.
  */

@@ -6,6 +6,6 @@
   "scripts": {
     "test": "node test/verify.mjs",
     "build": "node build.mjs",
-    "start": "python3 -m http.server 8765"
+    "start": "node server.mjs"
   }
 }

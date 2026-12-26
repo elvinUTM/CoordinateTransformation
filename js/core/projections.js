@@ -102,9 +102,10 @@ export function cassMake(lat0, lon0, FE = 0, FN = 0) {
 }
 
 /**
- * Hotine Oblique Mercator, Variant A (RSO / BRSO).
+ * Hotine Oblique Mercator, Variant A (RSO / BRSO) on any ellipsoid (defaults to GRS80).
  */
-export function hotMake(latc, lonc, azi, grid, k0, FE, FN) {
+export function hotMake(latc, lonc, azi, grid, k0, FE, FN, ell = GRS80) {
+  const { a: A_, e2, e } = ell;
   const pc = latc * D2R;
   const ac = azi * D2R;
   const gc = grid * D2R;

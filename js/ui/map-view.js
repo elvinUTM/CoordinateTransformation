@@ -46,12 +46,17 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
       "Imagery © Esri"
     );
+    const sTER = makeXYZ(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+      "Terrain/Topo © Esri"
+    );
 
-    const lOSM = new ol.layer.Tile({ visible: initialBase !== "sat", source: sOSM });
+    const lOSM = new ol.layer.Tile({ visible: initialBase === "osm", source: sOSM });
     const lSAT = new ol.layer.Tile({ visible: initialBase === "sat", source: sSAT });
-    if (baseEl) baseEl.value = initialBase === "sat" ? "sat" : "osm";
+    const lTER = new ol.layer.Tile({ visible: initialBase === "ter", source: sTER });
+    if (baseEl) baseEl.value = ["osm", "sat", "ter"].includes(initialBase) ? initialBase : "osm";
 
-    for (const src of [sOSM, sSAT]) {
+    for (const src of [sOSM, sSAT, sTER]) {
       src.on("tileloaderror", () => { if (msgEl) msgEl.hidden = false; });
       src.on("tileloadend", () => { if (msgEl) msgEl.hidden = true; });
     }
@@ -145,7 +150,7 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
 
     const map = new ol.Map({
       target: "map",
-      layers: [lOSM, lSAT, lStates, lBulk, lTrav, lLos, lPin],
+      layers: [lOSM, lSAT, lTER, lStates, lBulk, lTrav, lLos, lPin],
       view: new ol.View({
         center: ol.proj.fromLonLat([109.5, 4.2]),
         zoom: Number.isFinite(initialZoom) ? initialZoom : 6,
@@ -182,10 +187,14 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
       onViewChange?.({ zoom: Math.round(map.getView().getZoom() || 6), base: baseEl?.value || "osm" });
     });
 
+    function applyBase(val) {
+      lOSM.setVisible(val === "osm");
+      lSAT.setVisible(val === "sat");
+      lTER.setVisible(val === "ter");
+    }
+
     baseEl?.addEventListener("change", () => {
-      const isSat = baseEl.value === "sat";
-      lOSM.setVisible(!isSat);
-      lSAT.setVisible(isSat);
+      applyBase(baseEl.value);
       onViewChange?.({ zoom: Math.round(map.getView().getZoom() || 6), base: baseEl.value });
     });
 
@@ -209,15 +218,19 @@ export function createMapView({ onPickGeo, onSightlinePick, onViewChange, initia
         });
       },
       setBase(b) {
-        if (baseEl) baseEl.value = b === "sat" ? "sat" : "osm";
-        lOSM.setVisible(b !== "sat");
-        lSAT.setVisible(b === "sat");
+        const val = ["osm", "sat", "ter"].includes(b) ? b : "osm";
+        if (baseEl) baseEl.value = val;
+        applyBase(val);
       },
       getBase() {
         return baseEl?.value || "osm";
       },
       getZoom() {
         return Math.round(map.getView().getZoom() || 6);
+      },
+      getCenter() {
+        const c = ol.proj.toLonLat(map.getView().getCenter() || [0, 0]);
+        return { lat: c[1], lon: c[0] };
       },
       bulkClear() {
         bulkSource.clear();

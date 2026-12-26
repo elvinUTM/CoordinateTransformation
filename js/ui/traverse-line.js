@@ -6,8 +6,9 @@
 // - Optional online terrain elevation profile check (Open-Meteo Elevation API) with Earth curvature
 
 import { inverse, forward } from "../core/converter.js";
+import { isGeoSystem } from "../data/systems.js";
 import { readInputPair } from "../core/formatters.js";
-import { vincentyInverse, formatAzimuthDMS, sampleSegment } from "../core/geodesy.js";
+import { vincentyInverse, formatAzimuthDMS, sampleSegment, fetchElevation } from "../core/geodesy.js?v=4";
 import { meanRadius } from "../core/ellipsoid.js";
 import { parseDXF } from "../core/dxf.js";
 import { enableSlideToDelete } from "./swipe-delete.js";
@@ -32,7 +33,7 @@ export function initTraverseTool({ mapView, getContext }) {
   }
 
   function updateHeaders() {
-    const isGeo = tsrcEl.value === "geo";
+    const isGeo = isGeoSystem(tsrcEl.value);
     const ne = axisOrder() === "ne";
     el("th2").textContent = isGeo ? "Latitude" : ne ? "Northing (m)" : "Easting (m)";
     el("th3").textContent = isGeo ? "Longitude" : ne ? "Easting (m)" : "Northing (m)";
@@ -89,7 +90,7 @@ export function initTraverseTool({ mapView, getContext }) {
 
   function parseStations() {
     const srcId = tsrcEl.value;
-    const isGeo = srcId === "geo";
+    const isGeo = isGeoSystem(srcId);
     const ctx = getContext();
     const parsed = [];
 
@@ -129,7 +130,7 @@ export function initTraverseTool({ mapView, getContext }) {
       return;
     }
     const ctx = getContext();
-    const crsId = tsrcEl.value === "geo" ? "rso" : tsrcEl.value;
+    const crsId = isGeoSystem(tsrcEl.value) ? "rso" : tsrcEl.value;
     const g1 = forward(crsId, p1.lat, p1.lon, p1.h || 0, ctx).v;
     const g2 = forward(crsId, p2.lat, p2.lon, p2.h || 0, ctx).v;
     const gridDist = Math.hypot(g2[0] - g1[0], g2[1] - g1[1]);
@@ -312,19 +313,24 @@ export function initTraverseTool({ mapView, getContext }) {
   ]);
 
   return {
-    handleMapPick(lat, lon) {
+    async handleMapPick(lat, lon) {
       if (!drawMode) return;
       if (!drawFirst) {
         drawFirst = { id: "Map A", lat, lon, h: 0 };
-        losOutEl.innerHTML = `<span class="note">Point A picked (${lat.toFixed(6)}, ${lon.toFixed(6)}). Click Point B on the map...</span>`;
+        losOutEl.innerHTML = `<span class="note">Point A picked (${lat.toFixed(6)}, ${lon.toFixed(6)}). Fetching elevation & waiting for Point B...</span>`;
+        const hA = await fetchElevation(lat, lon);
+        if (hA != null && drawFirst) drawFirst.h = hA;
       } else {
+        const first = drawFirst;
         const second = { id: "Map B", lat, lon, h: 0 };
-        computeSightline(drawFirst, second);
         drawMode = false;
         drawFirst = null;
         mapView.setDrawMode(false);
         drawBtn.textContent = "Draw line on map";
         drawBtn.classList.add("g");
+        const hB = await fetchElevation(lat, lon);
+        if (hB != null) second.h = hB;
+        computeSightline(first, second);
       }
     }
   };

@@ -2,6 +2,7 @@
 // dual-engine mm difference, CSV export, GeoJSON export, and map plotting.
 
 import { inMalaysia } from "../data/states.js";
+import { isGeoSystem } from "../data/systems.js";
 import { forward, inverse } from "../core/converter.js";
 import { formatDMS, formatDDM, readInputPair } from "../core/formatters.js";
 import { buildDXF, parseDXF } from "../core/dxf.js";
@@ -23,8 +24,8 @@ export function initBulkTable({ mapView, getContext }) {
   }
 
   function updateHeaders() {
-    const gi = bsrcEl.value === "geo";
-    const go = bdstEl.value === "geo";
+    const gi = isGeoSystem(bsrcEl.value);
+    const go = isGeoSystem(bdstEl.value);
     const ne = axisOrder() === "ne";
     el("h2").textContent = gi ? "Latitude" : ne ? "Northing (m)" : "Easting (m)";
     el("h3").textContent = gi ? "Longitude" : ne ? "Easting (m)" : "Northing (m)";
@@ -87,7 +88,7 @@ export function initBulkTable({ mapView, getContext }) {
   }
 
   function formatDisplay(dstId, v) {
-    if (dstId === "geo") {
+    if (isGeoSystem(dstId)) {
       if (gfmtEl.value === "dms") return [formatDMS(v[0], "N", "S"), formatDMS(v[1], "E", "W")];
       if (gfmtEl.value === "ddm") return [formatDDM(v[0], "N", "S"), formatDDM(v[1], "E", "W")];
       return [v[0].toFixed(8), v[1].toFixed(8)];
@@ -108,7 +109,7 @@ export function initBulkTable({ mapView, getContext }) {
       const rawB = tr.querySelector(".cb").value;
       const hIn = parseFloat(tr.querySelector(".ch").value);
       const hVal = Number.isFinite(hIn) ? hIn : 0;
-      const pair = readInputPair(srcId === "geo", rawA, rawB, axisOrder());
+      const pair = readInputPair(isGeoSystem(srcId), rawA, rawB, axisOrder());
       const rowOut = { id, ia: rawA, ib: rawB, ih: hVal, st: "ok" };
 
       if (pair.some(Number.isNaN)) {
@@ -220,14 +221,14 @@ export function initBulkTable({ mapView, getContext }) {
 
   el("edxf")?.addEventListener("click", () => {
     if (!bulkResults.length) convertAll();
-    const dxf = buildDXF(bulkResults, bdstEl.value === "geo");
+    const dxf = buildDXF(bulkResults, isGeoSystem(bdstEl.value));
     downloadFile("points.dxf", dxf, "application/dxf");
   });
 
   el("ecsv").addEventListener("click", () => {
     if (!bulkResults.length) convertAll();
     const esc = (s) => `"${String(s).replace(/"/g, '""')}"`;
-    const dec = bdstEl.value === "geo" ? 8 : 3;
+    const dec = isGeoSystem(bdstEl.value) ? 8 : 3;
     const header = "id,input_1,input_2,height_in_m,output_1,output_2,height_out_m,engine_diff_mm,status\n";
     const body = bulkResults
       .map((o) =>

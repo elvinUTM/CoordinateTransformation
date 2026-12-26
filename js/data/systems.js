@@ -3,10 +3,36 @@
 
 import { tmMake, cassMake, hotMake } from "../core/projections.js";
 import { STATE_ORIGINS } from "./states.js";
-import { EVEREST_1830_MOD, EVEREST_1830_SS } from "../core/ellipsoid.js";
+import { WGS84, EVEREST_1830_MOD, EVEREST_1830_SS, makeBursaWolf7 } from "../core/ellipsoid.js";
 
 export const REGISTRY = {};
 export const SYSTEM_ORDER = [];
+
+export function isGeoSystem(id) {
+  return Boolean(REGISTRY[id]?.geo);
+}
+
+// Official JUPEM 7-Parameter Bursa-Wolf Transformations (Box 2 — verified against PKPUP 3/2021 Section 3.5(ix)-(xiii))
+export const BW7_PMGSN94 = makeBursaWolf7(
+  [1.69276, -1.92994, 2.07108, 0.03515, -0.02858, -0.00617, 0.24859],
+  WGS84, undefined, "fromGdm"
+);
+export const BW7_EMGSN97 = makeBursaWolf7(
+  [-1.04278, -0.30902, 0.57544, 0.01102, -0.03471, 0.02865, -0.01934],
+  WGS84, undefined, "fromGdm"
+);
+export const BW7_MRT68 = makeBursaWolf7(
+  [381.46888, -777.31353, 88.68038, 2.63189, 2.07355, -12.11994, 0.24672],
+  EVEREST_1830_MOD, undefined, "fromGdm"
+);
+export const BW7_BT68_SABAH = makeBursaWolf7(
+  [-596.09491, 624.51262, -2.78150, 1.44640, 0.88308, -1.82849, 10.45516],
+  EVEREST_1830_SS, undefined, "toGdm"
+);
+export const BW7_BT68_SARAWAK = makeBursaWolf7(
+  [-519.26763, 676.11908, -83.69458, -1.28439, 0.51517, -4.79004, 9.39456],
+  EVEREST_1830_SS, undefined, "toGdm"
+);
 
 function register(sys) {
   REGISTRY[sys.id] = sys;
@@ -76,11 +102,11 @@ for (const st of STATE_ORIGINS) {
     unit: "m",
     st,
     getProjection(ctx) {
-      const origin = ctx?.epoch === "2009" ? st.g2009 : st.g2000;
+      const origin = ctx?.epoch === "2020" ? st.g2020 : ctx?.epoch === "2009" ? st.g2009 : st.g2000;
       return cassMake(origin[0], origin[1], 0, 0);
     },
     getDesc(ctx) {
-      const origin = ctx?.epoch === "2009" ? st.g2009 : st.g2000;
+      const origin = ctx?.epoch === "2020" ? st.g2020 : ctx?.epoch === "2009" ? st.g2009 : st.g2000;
       return `Origin ${st.station}: ${origin[0].toFixed(8)}N ${origin[1].toFixed(8)}E, N=0 E=0`;
     }
   });
@@ -106,29 +132,98 @@ register({
 
 register({
   id: "kertau",
-  name: "Kertau (RSO) / RSO Malaya (EPSG:3168)",
-  grp: "Legacy datums (approximate)",
-  datum: "Kertau 1948",
+  name: "Kertau (MRT68) / RSO Malaya (EPSG:3168)",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "MRT68 (Kertau)",
   epsg: "EPSG:3168",
   unit: "m",
-  legacy: true,
-  ellipsoid: EVEREST_1830_MOD,
-  // +towgs84=-11,851,5 means local -> WGS84 adds (-11, +851, +5)
-  toWgs84: [-11, 851, 5],
-  desc: "Everest 1830 Modified, 3-param shift dX -11 dY 851 dZ 5 (~15-19 m accuracy)"
+  bw7: BW7_MRT68,
+  p: hotMake(4, 102.25, 323.02579646666663, 323.13010236111114, 0.99984, 804671.299775, 0, EVEREST_1830_MOD),
+  desc: "Modified Everest + JUPEM 7-parameter Bursa-Wolf (Box 2 & Box 3)"
 });
 
 register({
   id: "timbalai",
-  name: "Timbalai 1948 / RSO Borneo (EPSG:29873)",
-  grp: "Legacy datums (approximate)",
-  datum: "Timbalai 1948",
+  name: "Timbalai (BT68 Sabah) / RSO Borneo",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "BT68 (Sabah)",
   epsg: "EPSG:29873",
   unit: "m",
-  legacy: true,
-  ellipsoid: EVEREST_1830_SS,
-  toWgs84: [-679, 669, -48],
-  desc: "Everest 1830 Sabah/Sarawak, 3-param shift dX -679 dY 669 dZ -48 (~15-19 m accuracy)"
+  bw7: BW7_BT68_SABAH,
+  p: hotMake(4, 115, 53.31582047222222, 53.13010236111111, 0.99984, 0, 0, EVEREST_1830_SS),
+  desc: "Everest Sabah/Sarawak + JUPEM Sabah 7-parameter Bursa-Wolf"
+});
+
+register({
+  id: "timbalai_swk",
+  name: "Timbalai (BT68 Sarawak) / RSO Borneo",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "BT68 (Sarawak)",
+  epsg: "EPSG:29873",
+  unit: "m",
+  bw7: BW7_BT68_SARAWAK,
+  p: hotMake(4, 115, 53.31582047222222, 53.13010236111111, 0.99984, 0, 0, EVEREST_1830_SS),
+  desc: "Everest Sabah/Sarawak + JUPEM Sarawak 7-parameter Bursa-Wolf"
+});
+
+register({
+  id: "mrt68_geo",
+  name: "MRT68 (Kertau) — Geographic (Lat/Lon)",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "MRT68 (Kertau)",
+  epsg: "EPSG:4245",
+  unit: "deg",
+  geo: true,
+  bw7: BW7_MRT68,
+  desc: "Modified Everest Geographic via JUPEM 7-parameter Bursa-Wolf"
+});
+
+register({
+  id: "bt68_sab_geo",
+  name: "BT68 (Sabah) — Geographic (Lat/Lon)",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "BT68 (Sabah)",
+  epsg: "EPSG:4298",
+  unit: "deg",
+  geo: true,
+  bw7: BW7_BT68_SABAH,
+  desc: "Timbalai 1948 (Sabah) Geographic via JUPEM 7-parameter Bursa-Wolf"
+});
+
+register({
+  id: "bt68_swk_geo",
+  name: "BT68 (Sarawak) — Geographic (Lat/Lon)",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "BT68 (Sarawak)",
+  epsg: "EPSG:4298",
+  unit: "deg",
+  geo: true,
+  bw7: BW7_BT68_SARAWAK,
+  desc: "Timbalai 1948 (Sarawak) Geographic via JUPEM 7-parameter Bursa-Wolf"
+});
+
+register({
+  id: "pmgsn94",
+  name: "PMGSN94 (1994 Peninsular WGS 84) — Geographic",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "PMGSN94",
+  epsg: "PMGSN94",
+  unit: "deg",
+  geo: true,
+  bw7: BW7_PMGSN94,
+  desc: "1994 Peninsular GPS Network via JUPEM 7-parameter Bursa-Wolf"
+});
+
+register({
+  id: "emgsn97",
+  name: "EMGSN97 (1997 East Malaysia WGS 84) — Geographic",
+  grp: "Historical & Regional Datums (JUPEM 7-Param)",
+  datum: "EMGSN97",
+  epsg: "EMGSN97",
+  unit: "deg",
+  geo: true,
+  bw7: BW7_EMGSN97,
+  desc: "1997 East Malaysia GPS Network via JUPEM 7-parameter Bursa-Wolf"
 });
 
 export function buildSelectOptionsHTML() {

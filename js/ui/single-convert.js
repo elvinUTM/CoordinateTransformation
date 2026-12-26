@@ -1,7 +1,7 @@
 // Single-point converter panel: handles inputs (including height), quick presets,
 // per-field DD/DMS toggle, live pipeline display, and multi-system output cards.
 
-import { REGISTRY, SYSTEM_ORDER } from "../data/systems.js";
+import { REGISTRY, SYSTEM_ORDER, isGeoSystem } from "../data/systems.js";
 import { stateAt, gridForState, inMalaysia } from "../data/states.js";
 import { forward, inverse, gridInfo, buildPipeline } from "../core/converter.js";
 import {
@@ -15,6 +15,7 @@ import {
   splitPastedPair,
   parseAngle
 } from "../core/formatters.js";
+import { fetchElevation } from "../core/geodesy.js?v=4";
 
 export function initSingleConverter({ mapView, getContext, onStateSync }) {
   const el = (id) => document.getElementById(id);
@@ -44,7 +45,7 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
   }
 
   function syncLabels() {
-    const isGeo = srcEl.value === "geo";
+    const isGeo = isGeoSystem(srcEl.value);
     const ne = !isGeo && axisOrder() === "ne";
     laEl.textContent = isGeo ? "Latitude" : ne ? "Northing (Y, m)" : "Easting (X, m)";
     lbEl.textContent = isGeo ? "Longitude" : ne ? "Easting (X, m)" : "Northing (Y, m)";
@@ -54,7 +55,7 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
   }
 
   function formatFieldValue(id, v) {
-    if (id === "geo") return [v[0].toFixed(7), v[1].toFixed(7)];
+    if (isGeoSystem(id)) return [v[0].toFixed(7), v[1].toFixed(7)];
     return axisOrder() === "ne" ? [v[1].toFixed(3), v[0].toFixed(3)] : [v[0].toFixed(3), v[1].toFixed(3)];
   }
 
@@ -71,8 +72,8 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
         sub.push(`csf ${info.csf.toFixed(6)}`);
       }
     }
-    if (r.legacy) {
-      sub.push("approx. 3D shift (~15–19 m)");
+    if (r.bw7) {
+      sub.push("JUPEM 7-param Bursa-Wolf");
     }
     if (Math.abs(f.hOut - geo[2]) > 1e-4) {
       sub.push(`h ${f.hOut.toFixed(3)} m`);
@@ -141,7 +142,7 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     } catch (_) {}
 
     const dstOut = forward(dstId, geo[0], geo[1], geo[2], ctx);
-    const kh = gridInfo(dstId === "geo" ? "rso" : dstId, geo[0], geo[1], geo[2], ctx).kh;
+    const kh = gridInfo(isGeoSystem(dstId) ? "rso" : dstId, geo[0], geo[1], geo[2], ctx).kh;
     const inMy = inMalaysia(geo[0], geo[1]);
 
     siteEl.innerHTML = `
@@ -173,7 +174,7 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
 
   function update(fitMap = false) {
     const srcId = srcEl.value;
-    const isGeo = srcId === "geo";
+    const isGeo = isGeoSystem(srcId);
     const pair = readInputPair(isGeo, aEl.value, bEl.value, axisOrder());
     const hVal = parseFloat(hEl.value);
     const hIn = Number.isFinite(hVal) ? hVal : 0;
@@ -208,17 +209,29 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     });
   }
 
+  let elevTok = 0;
+
   function setGeo(lat, lon, fit = false, h = null) {
     srcEl.value = "geo";
     syncLabels();
     aEl.value = lat.toFixed(7);
     bEl.value = lon.toFixed(7);
-    if (h != null && Number.isFinite(h)) hEl.value = String(h);
+    if (h != null && Number.isFinite(h)) {
+      hEl.value = String(h);
+      update(fit);
+      return;
+    }
     update(fit);
+    const tok = ++elevTok;
+    fetchElevation(lat, lon).then((demH) => {
+      if (tok !== elevTok || demH == null) return;
+      hEl.value = demH.toFixed(1);
+      update(false);
+    });
   }
 
   function toggleDegFormat(inputEl, posHem, negHem) {
-    if (srcEl.value !== "geo") return;
+    if (!isGeoSystem(srcEl.value)) return;
     const val = inputEl.value.trim();
     const num = readInputPair(true, val, "0")[0];
     if (!Number.isFinite(num)) return;
@@ -247,7 +260,7 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
   gfmtEl.addEventListener("change", () => update(false));
   axordEl?.addEventListener("change", () => {
     syncLabels();
-    if (curGeo && srcEl.value !== "geo") {
+    if (curGeo && !isGeoSystem(srcEl.value)) {
       const f = forward(srcEl.value, curGeo[0], curGeo[1], curGeo[2], getContext());
       const formatted = formatFieldValue(srcEl.value, f.v);
       aEl.value = formatted[0];

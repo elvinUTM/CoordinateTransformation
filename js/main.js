@@ -4,10 +4,11 @@
 import { buildSelectOptionsHTML, REGISTRY } from "./data/systems.js";
 import { stateAt, gridForState } from "./data/states.js";
 import { forward } from "./core/converter.js";
-import { createMapView } from "./ui/map-view.js";
-import { initSingleConverter } from "./ui/single-convert.js";
-import { initBulkTable } from "./ui/bulk-table.js";
-import { initTraverseTool } from "./ui/traverse-line.js";
+import { createMapView } from "./ui/map-view.js?v=4";
+import { createMap3D } from "./ui/map-3d.js?v=4";
+import { initSingleConverter } from "./ui/single-convert.js?v=4";
+import { initBulkTable } from "./ui/bulk-table.js?v=4";
+import { initTraverseTool } from "./ui/traverse-line.js?v=4";
 
 function readHashState() {
   const hash = window.location.hash.replace(/^#/, "");
@@ -120,21 +121,32 @@ document.addEventListener("DOMContentLoaded", () => {
 
   let singleConv = null;
   let travTool = null;
+  let is3D = false;
 
-  function updateMapReadout(lat, lon) {
+  function updateMapReadout(lat, lon, h = null) {
     const ro = el("mapReadout");
     if (!ro) return;
     const st = stateAt(lat, lon);
     const gridId = gridForState(st, lon) || "rso";
     const g = forward(gridId, lat, lon, 0, getContext()).v;
-    const label = REGISTRY[gridId]?.name.replace("GDM2000 / ", "") || gridId;
+    const label = REGISTRY[gridId]?.name.replace(" (GDM2000)", "").replace("GDM2000 / ", "") || gridId;
     const ne = el("axord")?.value === "ne";
     const coordStr = ne ? `N ${g[1].toFixed(3)}  E ${g[0].toFixed(3)}` : `E ${g[0].toFixed(3)}  N ${g[1].toFixed(3)}`;
-    ro.innerHTML = `<b>WGS 84:</b> ${lat.toFixed(7)}, ${lon.toFixed(7)}<br><b>${label}:</b> ${coordStr}`;
+    const hVal = h != null && Number.isFinite(h) ? h : (parseFloat(el("h")?.value) || 0);
+    ro.innerHTML = `<b>WGS 84:</b> ${lat.toFixed(7)}, ${lon.toFixed(7)}<br><b>${label}:</b> ${coordStr}<br><b>Height:</b> ${hVal.toFixed(3)} m`;
     ro.hidden = false;
   }
 
-  const mapView = createMapView({
+  const map3D = createMap3D({
+    containerId: "map3d",
+    onPickGeo: (lat, lon, fit) => {
+      singleConv?.setGeo(lat, lon, fit);
+      updateMapReadout(lat, lon);
+    },
+    onSightlinePick: (lat, lon) => travTool?.handleMapPick(lat, lon)
+  });
+
+  const mapView2D = createMapView({
     initialBase: initial.base,
     initialZoom: initial.zoom,
     onPickGeo: (lat, lon, fit) => {
@@ -149,13 +161,73 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  // Unified proxy so single-convert, bulk-table, and traverse-line update both 2D and 3D seamlessly
+  const mapView = {
+    pin(g) { mapView2D.pin(g); map3D.pin(g); },
+    fit(g, z) { mapView2D.fit(g, z); map3D.fit(g); },
+    setBase(b) { mapView2D.setBase(b); map3D.setBase(b); },
+    getBase() { return mapView2D.getBase(); },
+    getZoom() { return mapView2D.getZoom(); },
+    bulkClear() { mapView2D.bulkClear(); },
+    bulkAdd(g, l) { mapView2D.bulkAdd(g, l); },
+    bulkFit() { mapView2D.bulkFit(); },
+    setTraverse(s, fit) { mapView2D.setTraverse(s, fit); map3D.setTraverse(s); },
+    clearTraverse() { mapView2D.clearTraverse(); map3D.clearTraverse(); },
+    setSightline(p1, p2) { mapView2D.setSightline(p1, p2); map3D.setSightline(p1, p2); },
+    clearSightline() { mapView2D.clearSightline(); map3D.clearSightline(); },
+    setDrawMode(en) { mapView2D.setDrawMode(en); map3D.setDrawMode(en); },
+    updateSize() { mapView2D.updateSize(); map3D.resize(); }
+  };
+
+  el("base")?.addEventListener("change", () => {
+    map3D.setBase(el("base").value);
+  });
+
+  const map3dBtn = el("map3dBtn");
+  map3dBtn?.addEventListener("click", async () => {
+    is3D = !is3D;
+    const div2d = el("map");
+    const div3d = el("map3d");
+    if (is3D) {
+      map3dBtn.textContent = "Loading 3D...";
+      div2d.hidden = true;
+      div3d.hidden = false;
+      try {
+        await map3D.show({
+          lat: urlState.lat,
+          lon: urlState.lon,
+          zoom: mapView2D.getZoom(),
+          base: el("base")?.value || "sat"
+        });
+        map3dBtn.textContent = "2D Map";
+        map3dBtn.classList.remove("g");
+      } catch (err) {
+        is3D = false;
+        div3d.hidden = true;
+        div2d.hidden = false;
+        map3dBtn.textContent = "3D Terrain";
+        const msg = el("mapmsg");
+        if (msg) {
+          msg.textContent = err.message || "3D Terrain unavailable offline.";
+          msg.hidden = false;
+        }
+      }
+    } else {
+      div3d.hidden = true;
+      div2d.hidden = false;
+      map3dBtn.textContent = "3D Terrain";
+      map3dBtn.classList.add("g");
+      requestAnimationFrame(() => mapView2D.updateSize());
+    }
+  });
+
   singleConv = initSingleConverter({
     mapView,
     getContext,
     onStateSync: (s) => {
       Object.assign(urlState, s, { zoom: mapView.getZoom(), base: mapView.getBase() });
       writeHashState(urlState);
-      updateMapReadout(s.lat, s.lon);
+      updateMapReadout(s.lat, s.lon, s.h);
     }
   });
 

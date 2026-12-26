@@ -88,7 +88,8 @@ aside {
   position: relative;
 }
 
-#map {
+#map,
+#map3d {
   position: absolute;
   inset: 0;
   background: #cfe0e6;

@@ -2,7 +2,7 @@
 // Supports 3D ellipsoidal height (h) across datums and computes grid convergence, scale factor, and combined scale factor.
 
 import { D2R, GRS80, shiftDatum3, elevationFactor } from "./ellipsoid.js";
-import { REGISTRY } from "../data/systems.js";
+import { REGISTRY, isGeoSystem } from "../data/systems.js";
 import { PROJ_DEFS } from "../data/validation-data.js";
 
 const projCache = {};
@@ -34,7 +34,7 @@ function getProj4Converter(id, ctx) {
   const sys = REGISTRY[id];
   if (sys?.st) {
     const epoch = ctx?.epoch || "2000";
-    const o = epoch === "2009" ? sys.st.g2009 : sys.st.g2000;
+    const o = epoch === "2020" ? sys.st.g2020 : epoch === "2009" ? sys.st.g2009 : sys.st.g2000;
     const key = `${id}_${epoch}`;
     return (
       stateProjCache[key] ||
@@ -52,7 +52,7 @@ function getEngine1Projection(sys, ctx) {
 }
 
 /**
- * Forward: GDM2000/WGS84 (lat, lon, h) -> target system [x, y, hOut] with Engine 1 vs Proj4js diff (mm).
+ * Forward: GDM2000/WGS84 (lat, lon, h) -> target system [x, y] + hOut with Engine 1 vs Proj4js diff (mm).
  */
 export function forward(id, lat, lon, h = 0, ctx = {}) {
   const height = Number.isFinite(h) ? h : 0;
@@ -60,19 +60,26 @@ export function forward(id, lat, lon, h = 0, ctx = {}) {
     return { v: [lat, lon], hOut: height, w: null, d: null };
   }
   const sys = REGISTRY[id];
-  const p4conv = getProj4Converter(id, ctx);
-  const w = p4conv ? p4conv.forward([lon, lat, height]) : null;
+  if (!sys) throw new Error(`Unknown CRS: ${id}`);
 
-  const p1 = getEngine1Projection(sys, ctx);
-  if (p1) {
-    const v = p1.fwd(lat, lon);
-    const d = w ? Math.hypot(v[0] - w[0], v[1] - w[1]) * 1000 : null;
-    return { v, hOut: height, w, d };
+  // Step 1: Apply JUPEM 7-parameter Bursa-Wolf datum transformation (Box 2) if defined
+  const [latL, lonL, hOut] = sys.bw7 ? sys.bw7.fromGdm(lat, lon, height) : [lat, lon, height];
+
+  if (sys.geo) {
+    return { v: [latL, lonL], hOut, w: null, d: null };
   }
 
-  // Legacy datums (Kertau, Timbalai): Proj4js handles horizontal, datumHeightShift handles 3D height
+  const p1 = getEngine1Projection(sys, ctx);
+  const p4conv = !sys.bw7 ? getProj4Converter(id, ctx) : null;
+  const w = p4conv ? p4conv.forward([lonL, latL, hOut]) : null;
+
+  if (p1) {
+    const v = p1.fwd(latL, lonL);
+    const d = w ? Math.hypot(v[0] - w[0], v[1] - w[1]) * 1000 : null;
+    return { v, hOut, w, d };
+  }
+
   if (w) {
-    const hOut = sys?.legacy ? datumHeightShift(lat, lon, height, sys, false) : height;
     return { v: [w[0], w[1]], hOut, w, d: null };
   }
   throw new Error(`No projection available for ${id}`);
@@ -87,18 +94,27 @@ export function inverse(id, x, y, h = 0, ctx = {}) {
     return [x, y, height];
   }
   const sys = REGISTRY[id];
-  const p1 = getEngine1Projection(sys, ctx);
-  if (p1) {
-    const [lat, lon] = p1.inv(x, y);
-    return [lat, lon, height];
+  if (!sys) throw new Error(`Unknown CRS: ${id}`);
+
+  let latL, lonL;
+  if (sys.geo) {
+    latL = x;
+    lonL = y;
+  } else {
+    const p1 = getEngine1Projection(sys, ctx);
+    if (p1) {
+      [latL, lonL] = p1.inv(x, y);
+    } else {
+      const p4conv = getProj4Converter(id, ctx);
+      if (!p4conv) throw new Error(`No inverse projection available for ${id}`);
+      const g = p4conv.inverse([x, y, height]);
+      latL = g[1];
+      lonL = g[0];
+    }
   }
-  const p4conv = getProj4Converter(id, ctx);
-  if (p4conv) {
-    const g = p4conv.inverse([x, y, height]);
-    const hGdm = sys?.legacy ? datumHeightShift(g[1], g[0], height, sys, true) : height;
-    return [g[1], g[0], hGdm];
-  }
-  throw new Error(`No inverse projection available for ${id}`);
+
+  // Apply JUPEM 7-parameter Bursa-Wolf to GDM2000 (Box 2) if defined
+  return sys.bw7 ? sys.bw7.toGdm(latL, lonL, height) : [latL, lonL, height];
 }
 
 /**
@@ -133,11 +149,12 @@ export function buildPipeline(srcId, dstId) {
   if (!s || !d) return "";
   if (srcId === dstId) return `${s.name} (identity)`;
   const steps = [s.id === "geo" ? "WGS 84 (lat, lon, h)" : s.name];
-  if (s.legacy) steps.push(s.datum, "WGS 84 / GDM2000 (3D Helmert)");
-  else if (srcId !== "geo" && dstId !== "geo") steps.push("WGS 84 / GDM2000");
-  if (d.legacy && dstId !== "geo") steps.push(d.datum);
-  if (dstId !== "geo") steps.push(d.name);
-  else steps.push("WGS 84 (lat, lon, h)");
+  if (s.bw7) steps.push(`${s.datum} → GDM2000 (7-param Bursa-Wolf)`);
+  else if (!isGeoSystem(srcId) && !isGeoSystem(dstId)) steps.push("WGS 84 / GDM2000");
+  if (d.bw7) steps.push(`GDM2000 → ${d.datum} (7-param Bursa-Wolf)`);
+  if (!d.bw7 || !d.geo) {
+    steps.push(d.id === "geo" ? "WGS 84 (lat, lon, h)" : d.name);
+  }
   return steps.join(" → ");
 }
 
