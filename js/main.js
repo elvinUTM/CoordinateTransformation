@@ -4,13 +4,14 @@
 import { buildSelectOptionsHTML, REGISTRY } from "./data/systems.js";
 import { stateAt, gridForState } from "./data/states.js";
 import { forward } from "./core/converter.js";
-import { loadGeoid, getGeoidN } from "./core/geoid.js?v=5";
-import { createMapView } from "./ui/map-view.js?v=5";
-import { createMap3D } from "./ui/map-3d.js?v=5";
-import { initSingleConverter } from "./ui/single-convert.js?v=5";
-import { initBulkTable } from "./ui/bulk-table.js?v=5";
-import { initTraverseTool } from "./ui/traverse-line.js?v=5";
-import { initLotTools } from "./ui/lot-tools.js?v=5";
+import { loadGeoid, getGeoidN } from "./core/geoid.js?v=8";
+import { createMapView } from "./ui/map-view.js?v=11";
+import { createMap3D } from "./ui/map-3d.js?v=11";
+import { initSingleConverter } from "./ui/single-convert.js?v=10";
+import { initBulkTable } from "./ui/bulk-table.js?v=8";
+import { initTraverseTool } from "./ui/traverse-line.js?v=10";
+import { initSolarPanel } from "./ui/solar-panel.js?v=15";
+import { initLotTools } from "./ui/lot-tools.js?v=12";
 
 function readHashState() {
   const hash = window.location.hash.replace(/^#/, "");
@@ -184,8 +185,12 @@ document.addEventListener("DOMContentLoaded", () => {
     setDrawMode(en) { mapView2D.setDrawMode(en); map3D.setDrawMode(en); },
     setMeasureMode(en) { mapView2D.setMeasureMode(en); },
     setMeasureGeometry(pts, mode) { mapView2D.setMeasureGeometry(pts, mode); },
+    setSunRay(o, t, lbl) { mapView2D.setSunRay(o, t, lbl); map3D.setSunRay(o, t); },
+    clearSunRay() { mapView2D.clearSunRay(); map3D.clearSunRay(); },
     loadKML(txt, color) { return mapView2D.loadKML(txt, color); },
     clearKML() { mapView2D.clearKML(); },
+    setFeatures(gj) { mapView2D.setFeatures(gj); map3D.setFeatures(gj); },
+    clearFeatures() { mapView2D.clearFeatures(); map3D.clearFeatures(); },
     updateSize() { mapView2D.updateSize(); map3D.resize(); }
   };
 
@@ -194,6 +199,12 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const map3dBtn = el("map3dBtn");
+  const bldWrap = el("bldWrap");
+  const bldChk = el("bldChk");
+  bldChk?.addEventListener("change", () => {
+    map3D.setBuildings(bldChk.checked);
+  });
+
   map3dBtn?.addEventListener("click", async () => {
     is3D = !is3D;
     const div2d = el("map");
@@ -207,15 +218,18 @@ document.addEventListener("DOMContentLoaded", () => {
           lat: urlState.lat,
           lon: urlState.lon,
           zoom: mapView2D.getZoom(),
-          base: el("base")?.value || "sat"
+          base: el("base")?.value || "sat",
+          buildings: bldChk ? bldChk.checked : true
         });
         map3dBtn.textContent = "2D Map";
         map3dBtn.classList.remove("g");
+        if (bldWrap) bldWrap.hidden = false;
       } catch (err) {
         is3D = false;
         div3d.hidden = true;
         div2d.hidden = false;
         map3dBtn.textContent = "3D Terrain";
+        if (bldWrap) bldWrap.hidden = true;
         const msg = el("mapmsg");
         if (msg) {
           msg.textContent = err.message || "3D Terrain unavailable offline.";
@@ -227,6 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
       div2d.hidden = false;
       map3dBtn.textContent = "3D Terrain";
       map3dBtn.classList.add("g");
+      if (bldWrap) bldWrap.hidden = true;
       requestAnimationFrame(() => mapView2D.updateSize());
     }
   });
@@ -243,7 +258,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   initBulkTable({ mapView, getContext });
   travTool = initTraverseTool({ mapView, getContext });
-  lotTools = initLotTools({ mapView, getContext });
+  const solarPanel = initSolarPanel({
+    mapView,
+    getContext,
+    getActiveGeo: () => [urlState.lat, urlState.lon, urlState.h]
+  });
+  lotTools = initLotTools({
+    mapView,
+    getContext,
+    getCurrentGeo: () => [urlState.lat, urlState.lon, urlState.h]
+  });
 
   // Load offline WMGEOID04 geoid grid and refresh readout when ready
   loadGeoid("vendor/wmgeoid04.sgf").then((g) => {
@@ -257,6 +281,7 @@ document.addEventListener("DOMContentLoaded", () => {
       document.querySelectorAll(".pane").forEach((p) => p.classList.remove("on"));
       btn.classList.add("on");
       el(`p-${btn.dataset.p}`).classList.add("on");
+      if (btn.dataset.p === "solar") solarPanel.refresh();
     });
   });
 

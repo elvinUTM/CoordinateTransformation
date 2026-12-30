@@ -7,7 +7,7 @@ const dist = path.join(root, "dist");
 
 // 1. Run verification tests before building
 console.log("Running verification tests...");
-execSync("node test/verify.mjs", { stdio: "inherit" });
+execSync("node --test test/*.test.mjs", { stdio: "inherit" });
 
 // 2. Clean and recreate dist/
 fs.rmSync(dist, { recursive: true, force: true });

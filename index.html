@@ -50,6 +50,7 @@
         <button data-p="conv" class="on" type="button">Convert</button>
         <button data-p="bulk" type="button">Bulk table</button>
         <button data-p="trav" type="button">Traverse / LOS</button>
+        <button data-p="solar" type="button">Solar</button>
         <button data-p="tools" type="button">Lot / Tools</button>
       </nav>
 
@@ -84,8 +85,14 @@
               <input id="b" value="101.6869" inputmode="decimal">
             </div>
             <div>
-              <label for="h">Height (m)</label>
+              <div class="field-head">
+                <label for="h">Height (m)</label>
+                <label style="margin:0;display:flex;align-items:center;gap:3px;font-size:11px;cursor:pointer" title="Lock manual/surveyed height so map clicks do not overwrite it">
+                  <input type="checkbox" id="hLock" style="width:auto;margin:0">Lock
+                </label>
+              </div>
               <input id="h" value="0" inputmode="decimal" title="Ellipsoidal height (m)">
+              <span class="note" id="hSrc" style="font-size:10.5px"></span>
             </div>
           </div>
 
@@ -194,6 +201,115 @@
           <button id="calcLos" type="button">Measure line</button>
           <button class="g" id="checkLosElev" type="button">Check terrain LOS (online)</button>
           <div id="losOut" style="margin-top:10px"></div>
+          <div id="travCloseOut" style="margin-top:10px"></div>
+        </div>
+      </div>
+
+      <!-- SOLAR (CERAPAN MATAHARI) -->
+      <div class="pane" id="p-solar">
+        <div class="card">
+          <h2>Solar Azimuth &amp; Sun Ray</h2>
+          <div class="note" style="margin-bottom:8px;line-height:1.45">
+            <b>Quick steps:</b> <b>1)</b> Select CRS &amp; enter Station (and optional RO) coordinates &rarr; <b>2)</b> Set Date &amp; Time &rarr; <b>3)</b> Read Sun azimuth, 4-pointing schedule, or reduce FL/FR readings.
+          </div>
+
+          <div style="font-size:11.5px;font-weight:600;color:var(--mut);margin-bottom:4px">Step 1 &mdash; Coordinate System &amp; Station</div>
+          <label for="solCrs">Coordinate system</label>
+          <select id="solCrs"></select>
+          <div class="three" style="margin-top:6px">
+            <div><label for="solStnE" id="solStnELbl">Station E (m)</label><input id="solStnE" placeholder="e.g. -10885.855" inputmode="decimal"></div>
+            <div><label for="solStnN" id="solStnNLbl">Station N (m)</label><input id="solStnN" placeholder="e.g. -40885.480" inputmode="decimal"></div>
+            <div><label for="solStnH">Elev. h (m)</label><input id="solStnH" value="0" inputmode="decimal"></div>
+          </div>
+          <div style="font-size:11px;color:var(--mut);margin:8px 0 2px">Backsight / RO coordinates <span style="opacity:0.85">(optional — auto-computes RO bearing &amp; plots red line)</span></div>
+          <div class="two">
+            <div><label for="solRoE" id="solRoELbl">RO E (m)</label><input id="solRoE" placeholder="optional" inputmode="decimal"></div>
+            <div><label for="solRoN" id="solRoNLbl">RO N (m)</label><input id="solRoN" placeholder="optional" inputmode="decimal"></div>
+          </div>
+          <button class="g" id="solUseActive" type="button">Fill station from map pin</button>
+          <button class="g" id="solLoadExTop" type="button">Load LOT514 example</button>
+          <div id="solCrsInfo" class="note" style="margin-top:6px;padding:6px 8px;background:rgba(11,92,74,0.06);border-radius:6px;line-height:1.45"></div>
+
+          <div style="font-size:11.5px;font-weight:600;color:var(--mut);margin:10px 0 4px">Step 2 &mdash; Date, Time &amp; Weather</div>
+          <div class="two">
+            <div><label for="solDate">Date (MYT)</label><input id="solDate" type="date"></div>
+            <div><label for="solTemp">Temp (°C)</label><input id="solTemp" value="30" inputmode="decimal"></div>
+          </div>
+          <label for="solTime">Observation time: <strong id="solTimeLbl">08:30 MYT</strong></label>
+          <input id="solTime" type="range" min="420" max="1110" step="5" value="510">
+
+          <div style="font-size:11.5px;font-weight:600;color:var(--mut);margin:10px 0 4px">Step 3 &mdash; Backsight RO Bearing &amp; Circle</div>
+          <div class="two">
+            <div>
+              <label for="solBS">RO grid bearing (° dec)</label>
+              <input id="solBS" value="0" inputmode="decimal" placeholder="auto from RO or 0">
+            </div>
+            <div>
+              <label for="solTR">Circle reading on RO (D.MMSS)</label>
+              <input id="solTR" value="0.0000" inputmode="decimal" placeholder="e.g. 350.0000">
+            </div>
+          </div>
+          <div id="solLive" style="margin-top:8px"></div>
+          <button class="g" id="solCheckLos" type="button">Check Sun vs terrain</button>
+          <button class="g" id="solClearRay" type="button">Clear Sun ray</button>
+          <div id="solLos" style="margin-top:6px"></div>
+        </div>
+
+        <div class="card">
+          <h2>Ideal Windows (15°–35° Altitude)</h2>
+          <span class="note" style="display:block;margin-bottom:4px">Tap any window button to jump the time slider and Sun ray.</span>
+          <div id="solWins"></div>
+        </div>
+
+        <div class="card">
+          <h2>4-Pointing Prediction Schedule</h2>
+          <span class="note" style="display:block;margin-bottom:4px">Target Hz &amp; Vt circle readings using Step 3 RO inputs above.</span>
+          <div id="solPred"></div>
+        </div>
+
+        <div class="card">
+          <h2>Reduce Field Sheet (SET 1 &amp; SET 2)</h2>
+          <details>
+            <summary>Enter FL / FR readings (D.MMSS &amp; HH.MM)</summary>
+            <span class="note" style="display:block;margin:6px 0">Format: Time = <code>HH.MM</code> MYT (e.g. <code>9.05</code>) · Angles = <code>D.MMSS</code> (e.g. <code>66.0145</code> = 66°01′45″). Leave <b>Decl.</b> blank to auto-load JUPEM Almanak (2024–2028).</span>
+            <button class="g sm" id="solLoadExBtn" type="button" style="margin-bottom:6px">Load LOT514 example</button>
+            <div class="three">
+              <div><label for="srTRO">S1 TR Open</label><input id="srTRO" value="350.0000"></div>
+              <div><label for="srTRC">S1 TR Close</label><input id="srTRC" value="170.0000"></div>
+              <div><label for="srDec">Decl. (auto)</label><input id="srDec" placeholder="Almanak"></div>
+            </div>
+            <div class="tw" style="margin-top:6px">
+              <table>
+                <thead><tr><th>SET 1</th><th>Time</th><th>Hz</th><th>Vt</th></tr></thead>
+                <tbody>
+                  <tr><td>FL O+</td><td><input id="srT1" placeholder="9.05"></td><td><input id="srH1" placeholder="66.0145"></td><td><input id="srV1" placeholder="63.0548"></td></tr>
+                  <tr><td>FL +O</td><td><input id="srT2" placeholder="9.06"></td><td><input id="srH2" placeholder="65.2600"></td><td><input id="srV2" placeholder="62.5209"></td></tr>
+                  <tr><td>FR +O</td><td><input id="srT3" placeholder="9.07"></td><td><input id="srH3" placeholder="245.2342"></td><td><input id="srV3" placeholder="297.2130"></td></tr>
+                  <tr><td>FR O+</td><td><input id="srT4" placeholder="9.08"></td><td><input id="srH4" placeholder="245.5453"></td><td><input id="srV4" placeholder="297.3509"></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <details style="margin-top:6px">
+              <summary>Optional SET 2 (for spread check ≤ 20″)</summary>
+              <div class="two">
+                <div><label for="s2TRO">S2 TR Open</label><input id="s2TRO" value="350.0000"></div>
+                <div><label for="s2TRC">S2 TR Close</label><input id="s2TRC" value="170.0000"></div>
+              </div>
+              <div class="tw" style="margin-top:4px">
+                <table>
+                  <thead><tr><th>SET 2</th><th>Time</th><th>Hz</th><th>Vt</th></tr></thead>
+                  <tbody>
+                    <tr><td>FL O+</td><td><input id="s2T1"></td><td><input id="s2H1"></td><td><input id="s2V1"></td></tr>
+                    <tr><td>FL +O</td><td><input id="s2T2"></td><td><input id="s2H2"></td><td><input id="s2V2"></td></tr>
+                    <tr><td>FR +O</td><td><input id="s2T3"></td><td><input id="s2H3"></td><td><input id="s2V3"></td></tr>
+                    <tr><td>FR O+</td><td><input id="s2T4"></td><td><input id="s2H4"></td><td><input id="s2V4"></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
+            <button id="solReduceBtn" type="button">Reduce set(s)</button>
+            <div id="solRedOut" style="margin-top:8px"></div>
+          </details>
         </div>
       </div>
 
@@ -225,6 +341,34 @@
         </div>
 
         <div class="card">
+          <h2>Extract GIS Features (OSM)</h2>
+          <div class="two">
+            <div>
+              <label for="featRadius">Radius around pin</label>
+              <select id="featRadius">
+                <option value="100">100 m</option>
+                <option value="200" selected>200 m</option>
+                <option value="350">350 m</option>
+                <option value="500">500 m</option>
+              </select>
+            </div>
+            <div>
+              <label for="featCrs">DXF target CRS</label>
+              <select id="featCrs"></select>
+            </div>
+          </div>
+          <div style="display:flex;gap:12px;margin:8px 0 4px">
+            <label style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" id="featBld" checked style="width:auto">Buildings</label>
+            <label style="margin:0;display:flex;gap:4px;align-items:center"><input type="checkbox" id="featRoad" style="width:auto">Roads</label>
+          </div>
+          <button id="featFetchBtn" type="button">Fetch around pin</button>
+          <button class="g" id="featGeoJsonBtn" type="button" disabled>Export GeoJSON</button>
+          <button class="g" id="featDxfBtn" type="button" disabled>Export DXF</button>
+          <button class="g" id="featClrBtn" type="button">Clear</button>
+          <div id="featStatus" class="note" style="margin-top:6px">Fetches OpenStreetMap footprints via Overpass API and exports GIS-ready GeoJSON (WGS 84) or projected DXF (RSO / Cassini / UTM).</div>
+        </div>
+
+        <div class="card">
           <h2>Official JUPEM Certified Plan (PA)</h2>
           <span class="note">For official Pelan Akui TIFF plans (lot numbers &amp; legal boundaries), visit JUPEM eBiz:</span>
           <a href="https://ebiz.jupem.gov.my/Produk/PelanAkui" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px;color:var(--acc);font-weight:600;text-decoration:none">Open eBiz JUPEM Pelan Akui →</a>
@@ -249,14 +393,21 @@
         <input id="q" placeholder="Search address or place" aria-label="Search address">
         <button id="qb" type="button">Search</button>
         <button class="g" id="map3dBtn" type="button">3D Terrain</button>
+        <label id="bldWrap" class="bld-toggle" hidden title="3D extruded buildings from OpenStreetMap (approximate heights)">
+          <input type="checkbox" id="bldChk" checked style="width:auto">3D Buildings
+        </label>
         <button class="g" id="mapExpBtn" type="button">Expand map</button>
       </div>
     </section>
   </div>
 
+  <footer class="disclaimer-bar">
+    Preliminary engineering tool (JUPEM PKPUP 3/2009, 3/2021 &amp; WMGEOID04). Verify official values with JUPEM / LJT before title or statutory submission.
+  </footer>
+
   <script src="vendor/proj4.js"></script>
   <script src="vendor/ol.js"></script>
   <script src="vendor/geomag.min.js"></script>
-  <script type="module" src="js/main.js?v=5"></script>
+  <script type="module" src="js/main.js?v=15"></script>
 </body>
 </html>

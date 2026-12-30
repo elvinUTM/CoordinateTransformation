@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test/verify.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:legacy": "node test/verify.mjs",
     "build": "node build.mjs",
     "start": "node server.mjs"
   }

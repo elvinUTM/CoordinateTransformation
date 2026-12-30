@@ -8,10 +8,10 @@
 import { inverse, forward } from "../core/converter.js";
 import { isGeoSystem } from "../data/systems.js";
 import { readInputPair } from "../core/formatters.js";
-import { vincentyInverse, formatAzimuthDMS, sampleSegment, fetchElevation } from "../core/geodesy.js?v=4";
-import { meanRadius } from "../core/ellipsoid.js";
+import { vincentyInverse, formatAzimuthDMS, sampleSegment, evaluateTerrainLOS, computeTraverseClosure, buildProfileSVG, fetchElevation } from "../core/geodesy.js?v=10";
 import { parseDXF } from "../core/dxf.js";
-import { enableSlideToDelete } from "./swipe-delete.js";
+import { parseTabularRows, isDxfContent } from "../core/table-parser.js";
+import { enableSlideToDelete, deleteRowWithUndo } from "./swipe-delete.js?v=8";
 
 export function initTraverseTool({ mapView, getContext }) {
   const el = (id) => document.getElementById(id);
@@ -70,23 +70,7 @@ export function initTraverseTool({ mapView, getContext }) {
     });
   }
 
-  function parseText(text) {
-    const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim());
-    const rows = lines.map((l) => l.split(/\t|,|;|\s+/).map((s) => s.trim()).filter(Boolean));
-    if (rows.length && !/\d/.test(rows[0].slice(rows[0].length > 2 ? 1 : 0).join(""))) {
-      rows.shift();
-    }
-    return rows.map((f, i) => {
-      if (f.length >= 4) return [f[0], f[1], f[2], f[3]];
-      if (f.length === 3) {
-        if (f.every((v) => /^-?\d+(?:\.\d+)?$/.test(v))) {
-          return [`STN${i + 1}`, f[0], f[1], f[2]];
-        }
-        return [f[0], f[1], f[2], "0"];
-      }
-      return [`STN${i + 1}`, f[0] ?? "", f[1] ?? "", "0"];
-    });
-  }
+  const parseText = (text) => parseTabularRows(text, "STN");
 
   function parseStations() {
     const srcId = tsrcEl.value;
@@ -124,7 +108,7 @@ export function initTraverseTool({ mapView, getContext }) {
     }
   }
 
-  function computeSightline(p1, p2, terrainMsg = "") {
+  function computeSightline(p1, p2, terrainMsg = "", profileSvg = "") {
     if (!p1 || !p2) {
       losOutEl.innerHTML = '<span class="w">Select or pick two distinct points.</span>';
       return;
@@ -155,6 +139,7 @@ export function initTraverseTool({ mapView, getContext }) {
         <span>ΔHeight / Grade</span><span class="mono">${dh >= 0 ? "+" : ""}${dh.toFixed(3)} m (${grade.toFixed(2)}%)</span>
         ${terrainMsg ? `<span>Terrain LOS</span><span>${terrainMsg}</span>` : ""}
       </div>
+      ${profileSvg}
     `;
   }
 
@@ -171,29 +156,13 @@ export function initTraverseTool({ mapView, getContext }) {
       const elev = data.elevation;
       if (!Array.isArray(elev) || elev.length !== pts.length) throw new Error("Invalid elevation data");
 
-      const totalDist = vincentyInverse(p1.lat, p1.lon, p2.lat, p2.lon).distance;
-      const R_eff = meanRadius((p1.lat + p2.lat) / 2) * (7 / 6);
+      const { blocked, minClearanceM, maxObstructionM } = evaluateTerrainLOS({ p1, p2, elevations: elev });
       const h1 = (p1.h || 0) !== 0 ? p1.h : elev[0];
       const h2 = (p2.h || 0) !== 0 ? p2.h : elev[elev.length - 1];
-
-      let minClearance = Infinity;
-      let maxObstruction = 0;
-      for (let i = 1; i < pts.length - 1; i++) {
-        const t = i / (pts.length - 1);
-        const d1 = t * totalDist;
-        const d2 = (1 - t) * totalDist;
-        const curv = (d1 * d2) / (2 * R_eff);
-        const losH = h1 + (h2 - h1) * t - curv;
-        const diff = losH - elev[i];
-        minClearance = Math.min(minClearance, diff);
-        if (diff < 0) maxObstruction = Math.max(maxObstruction, -diff);
-      }
-
-      const msg =
-        maxObstruction > 0
-          ? `<span class="w">BLOCKED by terrain (~${maxObstruction.toFixed(1)} m). Check satellite for buildings/trees.</span>`
-          : `<span style="color:var(--ok);font-weight:600">TERRAIN CLEAR (min clearance +${minClearance.toFixed(1)} m). Check satellite for buildings/trees.</span>`;
-      computeSightline(p1, p2, msg);
+      const msg = blocked
+        ? `<span class="w">BLOCKED by terrain (~${maxObstructionM.toFixed(1)} m). Check satellite for buildings/trees.</span>`
+        : `<span style="color:var(--ok);font-weight:600">TERRAIN CLEAR (min clearance +${minClearanceM.toFixed(1)} m). Check satellite for buildings/trees.</span>`;
+      computeSightline(p1, p2, msg, buildProfileSVG(elev, h1, h2));
     } catch (err) {
       computeSightline(p1, p2, `<span class="w">Elevation API unavailable (${err.message}). Inspect satellite imagery along the red line.</span>`);
     }
@@ -212,8 +181,7 @@ export function initTraverseTool({ mapView, getContext }) {
   tBodyEl.addEventListener("click", (e) => {
     const btn = e.target.closest(".x");
     if (btn) {
-      btn.closest("tr").remove();
-      renumber();
+      deleteRowWithUndo(tBodyEl, btn.closest("tr"), renumber);
     }
   });
 
@@ -249,8 +217,7 @@ export function initTraverseTool({ mapView, getContext }) {
     const reader = new FileReader();
     reader.onload = () => {
       const content = String(reader.result || "");
-      const isDxf = f.name.toLowerCase().endsWith(".dxf") || /^\s*0\s*\r?\n\s*SECTION\b/i.test(content);
-      const rows = isDxf ? parseDXF(content) : parseText(content);
+      const rows = isDxfContent(f.name, content) ? parseDXF(content) : parseText(content);
       tBodyEl.innerHTML = "";
       if (rows.length) fillRows(rows, 0);
       else addRow();
@@ -272,6 +239,22 @@ export function initTraverseTool({ mapView, getContext }) {
     mapView.setTraverse(stations, true);
     if (stations.length >= 2) {
       computeSightline(stations[0], stations[1]);
+    }
+    const closeEl = el("travCloseOut");
+    if (closeEl && stations.length >= 3) {
+      const ctx = getContext();
+      const crsId = isGeoSystem(tsrcEl.value) ? "rso" : tsrcEl.value;
+      const gPts = stations.map((s) => forward(crsId, s.lat, s.lon, s.h || 0, ctx).v);
+      const c = computeTraverseClosure(gPts);
+      const precStr = Number.isFinite(c.precision) ? `1 : ${Math.round(c.precision).toLocaleString()}` : "Closed";
+      closeEl.innerHTML = `<div class="kv">
+        <span>Stations / Perimeter</span><span class="mono">${stations.length} stns · ${c.perimeterM.toFixed(3)} m</span>
+        <span>Polygon Area</span><span class="mono"><b>${c.areaM2.toFixed(2)} m²</b> (${(c.areaM2 / 10000).toFixed(4)} ha)</span>
+        <span>Loop ΔE / ΔN</span><span class="mono">${c.dE.toFixed(3)} m / ${c.dN.toFixed(3)} m</span>
+        <span>Linear misclosure</span><span class="mono">${c.miscloseM.toFixed(3)} m (${precStr})</span>
+      </div>`;
+    } else if (closeEl) {
+      closeEl.innerHTML = "";
     }
   });
 
@@ -313,6 +296,20 @@ export function initTraverseTool({ mapView, getContext }) {
   ]);
 
   return {
+    getSelectedStationPair() {
+      const [a, b] = getSelectedPair();
+      if (!a) return null;
+      const ctx = getContext();
+      const crsId = tsrcEl.value;
+      const gridCrs = isGeoSystem(crsId) ? "rso" : crsId;
+      let gridBS = 0;
+      if (b) {
+        const g1 = forward(gridCrs, a.lat, a.lon, a.h || 0, ctx).v;
+        const g2 = forward(gridCrs, b.lat, b.lon, b.h || 0, ctx).v;
+        gridBS = ((Math.atan2(g2[0] - g1[0], g2[1] - g1[1]) * 180) / Math.PI + 360) % 360;
+      }
+      return { a, b, crsId: gridCrs, gridBS };
+    },
     async handleMapPick(lat, lon) {
       if (!drawMode) return;
       if (!drawFirst) {

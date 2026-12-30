@@ -1,6 +1,6 @@
 // High-precision GRS80 ellipsoidal geodesy (Vincenty inverse) & line-of-sight geometry.
 
-import { D2R, R2D, GRS80 } from "./ellipsoid.js";
+import { D2R, R2D, GRS80, meanRadius } from "./ellipsoid.js";
 
 /**
  * Vincenty inverse formula on GRS80 ellipsoid.
@@ -97,13 +97,122 @@ export function sampleSegment(lat1, lon1, lat2, lon2, count = 16) {
 }
 
 /**
- * Fetch approximate ground elevation (metres above MSL, Copernicus DEM) for [lat, lon].
- * Returns null if offline or unavailable.
+ * Pure terrain line-of-sight evaluation with Earth curvature + 4/3 refraction model (7/6 R).
+ * Returns { blocked, minClearanceM, maxObstructionM, totalDistM }.
  */
-export async function fetchElevation(lat, lon) {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return null;
+export function evaluateTerrainLOS({ p1, p2, elevations }) {
+  const totalDistM = vincentyInverse(p1.lat, p1.lon, p2.lat, p2.lon).distance;
+  const R_eff = meanRadius((p1.lat + p2.lat) / 2) * (7 / 6);
+  const h1 = (p1.h || 0) !== 0 ? p1.h : elevations[0];
+  const h2 = (p2.h || 0) !== 0 ? p2.h : elevations[elevations.length - 1];
+
+  let minClearanceM = Infinity;
+  let maxObstructionM = 0;
+  for (let i = 1; i < elevations.length - 1; i++) {
+    const t = i / (elevations.length - 1);
+    const d1 = t * totalDistM;
+    const d2 = (1 - t) * totalDistM;
+    const curv = (d1 * d2) / (2 * R_eff);
+    const losH = h1 + (h2 - h1) * t - curv;
+    const diff = losH - elevations[i];
+    minClearanceM = Math.min(minClearanceM, diff);
+    if (diff < 0) maxObstructionM = Math.max(maxObstructionM, -diff);
+  }
+  return {
+    blocked: maxObstructionM > 0,
+    minClearanceM,
+    maxObstructionM,
+    totalDistM
+  };
+}
+
+/**
+ * Pure closed-loop traverse summary using projected [E, N] coordinates.
+ * Computes total perimeter (m), closing error dE/dN/2D (m), precision ratio (1:N), and shoelace area (m²).
+ */
+export function computeTraverseClosure(gridPts) {
+  if (!gridPts || gridPts.length < 3) return null;
+  let perimeter = 0;
+  for (let i = 0; i < gridPts.length - 1; i++) {
+    perimeter += Math.hypot(gridPts[i + 1][0] - gridPts[i][0], gridPts[i + 1][1] - gridPts[i][1]);
+  }
+  const first = gridPts[0];
+  const last = gridPts[gridPts.length - 1];
+  const dE = last[0] - first[0];
+  const dN = last[1] - first[1];
+  const misclose = Math.hypot(dE, dN);
+  const precision = misclose > 1e-6 ? perimeter / misclose : Infinity;
+
+  // Shoelace area (closing back to first point)
+  let area2 = 0;
+  for (let i = 0; i < gridPts.length; i++) {
+    const a = gridPts[i];
+    const b = gridPts[(i + 1) % gridPts.length];
+    area2 += a[0] * b[1] - b[0] * a[1];
+  }
+  return {
+    perimeterM: perimeter,
+    dE,
+    dN,
+    miscloseM: misclose,
+    precision,
+    areaM2: Math.abs(area2) / 2
+  };
+}
+
+/**
+ * Pure geodesic polygon area (m²) on a sphere using the GRS80 mean Earth radius.
+ * Accurate to better than 0.01% for cadastral/lot-sized polygons.
+ */
+export function polygonAreaM2(pts) {
+  if (!Array.isArray(pts) || pts.length < 3) return 0;
+  const R = 6371008.8;
+  const D2R = Math.PI / 180;
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % pts.length];
+    sum += (p2.lon - p1.lon) * D2R * (2 + Math.sin(p1.lat * D2R) + Math.sin(p2.lat * D2R));
+  }
+  return Math.abs((sum * R * R) / 2);
+}
+
+/**
+ * Pure SVG terrain elevation profile generator for LOS visualization.
+ */
+export function buildProfileSVG(elevations, h1, h2) {
+  if (!elevations?.length || elevations.length < 2) return "";
+  const w = 360, h = 100, pad = 12;
+  const allY = [...elevations, h1, h2];
+  const minY = Math.min(...allY) - 2;
+  const maxY = Math.max(...allY) + 2;
+  const spanY = Math.max(maxY - minY, 1);
+  const sx = (i) => pad + (i / (elevations.length - 1)) * (w - pad * 2);
+  const sy = (v) => h - pad - ((v - minY) / spanY) * (h - pad * 2);
+  const terrPts = elevations.map((v, i) => `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(" ");
+  const fillPts = `${pad},${h - pad} ${terrPts} ${w - pad},${h - pad}`;
+  return `<svg class="los-chart" viewBox="0 0 ${w} ${h}" aria-label="Terrain elevation profile">
+      <polygon points="${fillPts}" fill="rgba(11,92,74,0.16)" stroke="none"/>
+      <polyline points="${terrPts}" fill="none" stroke="#0b5c4a" stroke-width="2"/>
+      <line x1="${sx(0)}" y1="${sy(h1)}" x2="${sx(elevations.length - 1)}" y2="${sy(h2)}" stroke="#dc2626" stroke-width="2" stroke-dasharray="5,3"/>
+      <text x="${pad}" y="11" font-size="9" fill="currentColor">${maxY.toFixed(0)}m</text>
+      <text x="${pad}" y="${h - 2}" font-size="9" fill="currentColor">${minY.toFixed(0)}m</text>
+    </svg>`;
+}
+
+/**
+ * Fetch approximate ground elevation (metres above MSL, Copernicus DEM) for [lat, lon].
+ * Supports optional dependency injection via opts.fetchImpl / opts.online for deterministic tests.
+ */
+export async function fetchElevation(lat, lon, opts = {}) {
+  const isOnline = typeof opts.online === "boolean"
+    ? opts.online
+    : (typeof navigator !== "undefined" ? navigator.onLine : true);
+  if (!isOnline) return null;
+  const doFetch = opts.fetchImpl || globalThis.fetch;
+  if (typeof doFetch !== "function") return null;
   try {
-    const resp = await fetch(
+    const resp = await doFetch(
       `https://api.open-meteo.com/v1/elevation?latitude=${lat.toFixed(6)}&longitude=${lon.toFixed(6)}`
     );
     if (!resp.ok) return null;

@@ -32,6 +32,74 @@ function ensureMapLibre() {
   return loadPromise;
 }
 
+export function buildMap3DStyle(baseKey, { buildings = true } = {}) {
+  const url = TILE_URLS[baseKey] || TILE_URLS.sat;
+  return {
+    version: 8,
+    sources: {
+      basemap: {
+        type: "raster",
+        tiles: [url],
+        tileSize: 256,
+        maxzoom: 19
+      },
+      terrainDem: {
+        type: "raster-dem",
+        tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+        tileSize: 256,
+        encoding: "terrarium",
+        maxzoom: 15
+      },
+      openmaptiles: {
+        type: "vector",
+        url: "https://tiles.openfreemap.org/planet",
+        attribution: "© OpenStreetMap contributors · OpenFreeMap"
+      }
+    },
+    layers: [
+      { id: "basemap-layer", type: "raster", source: "basemap" },
+      {
+        id: "3d-buildings",
+        source: "openmaptiles",
+        "source-layer": "building",
+        type: "fill-extrusion",
+        minzoom: 13,
+        filter: ["!=", ["get", "hide_3d"], true],
+        layout: {
+          visibility: buildings ? "visible" : "none"
+        },
+        paint: {
+          "fill-extrusion-color": [
+            "interpolate",
+            ["linear"],
+            ["coalesce", ["get", "render_height"], 10],
+            0, "#cbd5e1",
+            30, "#94a3b8",
+            100, "#64748b",
+            250, "#475569"
+          ],
+          "fill-extrusion-height": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            13, 0,
+            14, ["coalesce", ["get", "render_height"], ["get", "height"], ["*", ["coalesce", ["get", "levels"], 2], 3.5]]
+          ],
+          "fill-extrusion-base": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            13, 0,
+            14, ["coalesce", ["get", "render_min_height"], 0]
+          ],
+          "fill-extrusion-opacity": 0.78
+        }
+      }
+    ],
+    terrain: { source: "terrainDem", exaggeration: 1.35 }
+  };
+}
+
 export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick }) {
   let map = null;
   let pinMarker = null;
@@ -41,34 +109,15 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
     lon: 101.6869,
     zoom: 13,
     base: "sat",
+    buildings: true,
     stations: [],
-    sightline: null
+    sightline: null,
+    sunRay: null,
+    features: null
   };
 
   function buildStyle(baseKey) {
-    const url = TILE_URLS[baseKey] || TILE_URLS.sat;
-    return {
-      version: 8,
-      sources: {
-        basemap: {
-          type: "raster",
-          tiles: [url],
-          tileSize: 256,
-          maxzoom: 19
-        },
-        terrainDem: {
-          type: "raster-dem",
-          tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
-          tileSize: 256,
-          encoding: "terrarium",
-          maxzoom: 15
-        }
-      },
-      layers: [
-        { id: "basemap-layer", type: "raster", source: "basemap" }
-      ],
-      terrain: { source: "terrainDem", exaggeration: 1.35 }
-    };
+    return buildMap3DStyle(baseKey, { buildings: lastState.buildings });
   }
 
   function syncOverlays() {
@@ -116,6 +165,28 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
     if (losSrc) {
       losSrc.setData({ type: "FeatureCollection", features: losFeatures });
     }
+
+    const sunFeatures = lastState.sunRay
+      ? [{
+          type: "Feature",
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [lastState.sunRay[0].lon, lastState.sunRay[0].lat],
+              [lastState.sunRay[1].lon, lastState.sunRay[1].lat]
+            ]
+          }
+        }]
+      : [];
+    const sunSrc = map.getSource("sunray");
+    if (sunSrc) {
+      sunSrc.setData({ type: "FeatureCollection", features: sunFeatures });
+    }
+
+    const featSrc = map.getSource("extracted-features");
+    if (featSrc) {
+      featSrc.setData(lastState.features || { type: "FeatureCollection", features: [] });
+    }
   }
 
   function addOverlayLayers() {
@@ -155,14 +226,47 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
         }
       });
     }
+
+    if (!map.getSource("sunray")) {
+      map.addSource("sunray", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "sunray-layer",
+        type: "line",
+        source: "sunray",
+        paint: {
+          "line-color": "#f59e0b",
+          "line-width": 3.5,
+          "line-dasharray": [4, 2]
+        }
+      });
+    }
+
+    if (!map.getSource("extracted-features")) {
+      map.addSource("extracted-features", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "extracted-polygons",
+        type: "fill",
+        source: "extracted-features",
+        filter: ["==", ["geometry-type"], "Polygon"],
+        paint: { "fill-color": "#0ea5e9", "fill-opacity": 0.28, "fill-outline-color": "#0284c7" }
+      });
+      map.addLayer({
+        id: "extracted-lines",
+        type: "line",
+        source: "extracted-features",
+        filter: ["==", ["geometry-type"], "LineString"],
+        paint: { "line-color": "#475569", "line-width": 2.5 }
+      });
+    }
     syncOverlays();
   }
 
-  async function show({ lat, lon, zoom, base }) {
+  async function show({ lat, lon, zoom, base, buildings }) {
     lastState.lat = lat ?? lastState.lat;
     lastState.lon = lon ?? lastState.lon;
     lastState.zoom = Math.max(zoom ?? 12, 10);
     lastState.base = base || lastState.base;
+    if (typeof buildings === "boolean") lastState.buildings = buildings;
 
     const ml = await ensureMapLibre();
     const container = document.getElementById(containerId);
@@ -249,9 +353,31 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
       lastState.sightline = null;
       syncOverlays();
     },
+    setSunRay(origin, target) {
+      lastState.sunRay = origin && target ? [origin, target] : null;
+      syncOverlays();
+    },
+    clearSunRay() {
+      lastState.sunRay = null;
+      syncOverlays();
+    },
     setDrawMode(enabled) {
       drawMode = Boolean(enabled);
       if (map) map.getCanvas().style.cursor = drawMode ? "crosshair" : "";
+    },
+    setFeatures(geojson) {
+      lastState.features = geojson || null;
+      syncOverlays();
+    },
+    clearFeatures() {
+      lastState.features = null;
+      syncOverlays();
+    },
+    setBuildings(enabled) {
+      lastState.buildings = Boolean(enabled);
+      if (map && map.getLayer("3d-buildings")) {
+        map.setLayoutProperty("3d-buildings", "visibility", lastState.buildings ? "visible" : "none");
+      }
     }
   };
 }

@@ -20,8 +20,12 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
     setDrawMode() {},
     setMeasureMode() {},
     setMeasureGeometry() {},
+    setSunRay() {},
+    clearSunRay() {},
     loadKML() { return 0; },
     clearKML() {},
+    setFeatures() {},
+    clearFeatures() {},
     updateSize() {}
   };
 
@@ -204,9 +208,53 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       zIndex: 6
     });
 
+    const sunSource = new ol.source.Vector();
+    const lSun = new ol.layer.Vector({
+      source: sunSource,
+      style: (f) => {
+        if (f.getGeometry().getType() === "LineString") {
+          return new ol.style.Style({
+            stroke: new ol.style.Stroke({ color: "#f59e0b", width: 3.5, lineDash: [10, 5] })
+          });
+        }
+        return new ol.style.Style({
+          image: new ol.style.Circle({
+            radius: 7,
+            fill: new ol.style.Fill({ color: "#f59e0b" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 })
+          }),
+          text: new ol.style.Text({
+            text: f.get("label") || "☀",
+            offsetY: -16,
+            font: "700 12px system-ui",
+            fill: new ol.style.Fill({ color: "#92400e" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+          })
+        });
+      },
+      zIndex: 8
+    });
+
+    const featSource = new ol.source.Vector();
+    const lFeat = new ol.layer.Vector({
+      source: featSource,
+      style: (f) => {
+        if (f.getGeometry().getType() === "LineString") {
+          return new ol.style.Style({
+            stroke: new ol.style.Stroke({ color: "#475569", width: 2 })
+          });
+        }
+        return new ol.style.Style({
+          fill: new ol.style.Fill({ color: "rgba(14, 165, 233, 0.25)" }),
+          stroke: new ol.style.Stroke({ color: "#0284c7", width: 1.5 })
+        });
+      },
+      zIndex: 5
+    });
+
     const map = new ol.Map({
       target: "map",
-      layers: [lOSM, lSAT, lTER, lStates, lKml, lBulk, lTrav, lLos, lMeas, lPin],
+      layers: [lOSM, lSAT, lTER, lStates, lFeat, lKml, lBulk, lTrav, lLos, lSun, lMeas, lPin],
       view: new ol.View({
         center: ol.proj.fromLonLat([109.5, 4.2]),
         zoom: Number.isFinite(initialZoom) ? initialZoom : 6,
@@ -361,6 +409,19 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
           measSource.addFeature(f);
         });
       },
+      setSunRay(origin, target, label = "☀ Sun") {
+        sunSource.clear();
+        if (!origin || !target) return;
+        const c1 = ol.proj.fromLonLat([origin.lon, origin.lat]);
+        const c2 = ol.proj.fromLonLat([target.lon, target.lat]);
+        sunSource.addFeature(new ol.Feature(new ol.geom.LineString([c1, c2])));
+        const end = new ol.Feature(new ol.geom.Point(c2));
+        end.set("label", label);
+        sunSource.addFeature(end);
+      },
+      clearSunRay() {
+        sunSource.clear();
+      },
       loadKML(kmlText, color = "#2563eb") {
         kmlColor = color;
         kmlSource.clear();
@@ -377,6 +438,22 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       },
       clearKML() {
         kmlSource.clear();
+      },
+      setFeatures(geojson) {
+        featSource.clear();
+        if (!geojson?.features?.length) return;
+        const fmt = new ol.format.GeoJSON();
+        const features = fmt.readFeatures(geojson, {
+          dataProjection: "EPSG:4326",
+          featureProjection: "EPSG:3857"
+        });
+        if (features.length) {
+          featSource.addFeatures(features);
+          map.getView().fit(featSource.getExtent(), { padding: [50, 50, 50, 50], maxZoom: 18, duration: 300 });
+        }
+      },
+      clearFeatures() {
+        featSource.clear();
       },
       updateSize() {
         map.updateSize();

@@ -1,4 +1,47 @@
-// Shared pointer/touch slide-to-delete helper for table bodies.
+// Shared pointer/touch slide-to-delete helper with Undo toast support.
+
+let toastEl = null;
+let toastTimer = null;
+
+function showUndoToast(label, onUndo) {
+  if (!toastEl) {
+    toastEl = document.createElement("div");
+    toastEl.id = "undoToast";
+    toastEl.className = "undo-toast";
+    document.body.appendChild(toastEl);
+  }
+  toastEl.innerHTML = `<span>Deleted <b>${label}</b></span><button type="button" class="sm">Undo</button>`;
+  toastEl.hidden = false;
+  toastEl.querySelector("button").onclick = () => {
+    clearTimeout(toastTimer);
+    toastEl.hidden = true;
+    onUndo?.();
+  };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    if (toastEl) toastEl.hidden = true;
+  }, 5000);
+}
+
+export function deleteRowWithUndo(tbody, tr, onAfterRemove) {
+  if (!tbody || !tr) return;
+  const nextSibling = tr.nextElementSibling;
+  const firstInput = tr.querySelector("input");
+  const label = firstInput?.value || `Row ${tr.rowIndex}`;
+  tr.remove();
+  onAfterRemove?.();
+  showUndoToast(label, () => {
+    tr.style.transform = "";
+    tr.style.opacity = "";
+    tr.classList.remove("swipe-del");
+    if (nextSibling && nextSibling.parentNode === tbody) {
+      tbody.insertBefore(tr, nextSibling);
+    } else {
+      tbody.appendChild(tr);
+    }
+    onAfterRemove?.();
+  });
+}
 
 export function enableSlideToDelete(tbody, onAfterRemove) {
   let swipeRow = null;
@@ -37,11 +80,25 @@ export function enableSlideToDelete(tbody, onAfterRemove) {
     swipeDx = 0;
     tr.classList.remove("swiping");
     if (dx <= -80) {
+      const nextSibling = tr.nextElementSibling;
+      const firstInput = tr.querySelector("input");
+      const label = firstInput?.value || `Row ${tr.rowIndex}`;
       tr.style.transform = "translateX(-100%)";
       tr.style.opacity = "0";
       setTimeout(() => {
         tr.remove();
         onAfterRemove?.();
+        showUndoToast(label, () => {
+          tr.style.transform = "";
+          tr.style.opacity = "";
+          tr.classList.remove("swipe-del");
+          if (nextSibling && nextSibling.parentNode === tbody) {
+            tbody.insertBefore(tr, nextSibling);
+          } else {
+            tbody.appendChild(tr);
+          }
+          onAfterRemove?.();
+        });
       }, 160);
     } else {
       tr.style.transform = "";

@@ -9,6 +9,8 @@ import { parseAngle, parseProjected, readInputPair, splitPastedPair, formatSurve
 import { buildDXF, parseDXF } from "../js/core/dxf.js";
 import { vincentyInverse, formatAzimuthDMS } from "../js/core/geodesy.js";
 import { parseSGF, sampleGeoid } from "../js/core/geoid.js";
+import { reduceSet, predictObservation, parseDmmss, angleDiff, dmsStr } from "../js/core/solar.js";
+import { almanakDec } from "../js/data/almanak.js";
 import { gridForState } from "../js/data/states.js";
 import { REGISTRY, SYSTEM_ORDER } from "../js/data/systems.js";
 import { REF_POINTS, JUPEM_EXAMPLES, SYSTEM_BOUNDS } from "../js/data/validation-data.js";
@@ -151,3 +153,32 @@ assert(nKL != null && nKL > -5 && nKL < 0, `Unexpected KL geoid N: ${nKL}`);
 assert(nPen != null && nPen < -8 && nPen > -15, `Unexpected Penang geoid N: ${nPen}`);
 assert(nJB != null && nJB > 5 && nJB < 12, `Unexpected JB geoid N: ${nJB}`);
 console.log(`PASS: WMGEOID04 geoid grid (KL=${nKL.toFixed(2)}m, Penang=${nPen.toFixed(2)}m, JB=${nJB.toFixed(2)}m)`);
+
+// 11. Solar (Cerapan Matahari) parity test against signed JUPEM sheet LOT514_2025_06_09
+const [solLat, solLon] = inverse("cas_selangor", -10885.855, -40885.480, 0, { epoch: "2000" });
+const solGammaDeg = -gridInfo("cas_selangor", solLat, solLon, 0, { epoch: "2000" }).conv * (180 / Math.PI);
+const solRes = reduceSet({
+  name: "SET 1",
+  lat: solLat,
+  lon: solLon,
+  h: 0,
+  gammaDeg: solGammaDeg,
+  utcOffset: 8,
+  date: "2025-06-09",
+  trOpen: "350.0000",
+  trClose: "170.0000",
+  declination: "22.5618",
+  pointings: [
+    { face: "FL", time: "9.05", horizontal: "66.0145", vertical: "63.0548" },
+    { face: "FL", time: "9.06", horizontal: "65.2600", vertical: "62.5209" },
+    { face: "FR", time: "9.07", horizontal: "245.2342", vertical: "297.2130" },
+    { face: "FR", time: "9.08", horizontal: "245.5453", vertical: "297.3509" }
+  ],
+  almanakLookup: almanakDec
+});
+const solErrSec = Math.abs(angleDiff(solRes.grid, parseDmmss("350.0917")) * 3600);
+assert(solErrSec < 2.0, `Solar LOT514 grid bearing err ${solErrSec.toFixed(2)}" >= 2.0"`);
+const solPred = predictObservation({ lat: solLat, lon: solLon, h: 0, gammaDeg: solGammaDeg, gridBS: 350.15, date: "2025-06-09", startTime: "09:05" });
+assert(solPred.pointings.length === 4, "predictObservation must return 4 pointings");
+assert(almanakDec(2026, 7, 9, 9) != null, "almanakDec 2026 must return declination");
+console.log(`PASS: Solar Cerapan Matahari LOT514 parity (${dmsStr(solRes.grid)}, err ${solErrSec.toFixed(2)}")`);

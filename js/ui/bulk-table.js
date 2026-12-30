@@ -6,7 +6,8 @@ import { isGeoSystem } from "../data/systems.js";
 import { forward, inverse } from "../core/converter.js";
 import { formatDMS, formatDDM, readInputPair } from "../core/formatters.js";
 import { buildDXF, parseDXF } from "../core/dxf.js";
-import { enableSlideToDelete } from "./swipe-delete.js";
+import { parseTabularRows, isDxfContent } from "../core/table-parser.js";
+import { enableSlideToDelete, deleteRowWithUndo } from "./swipe-delete.js?v=8";
 
 export function initBulkTable({ mapView, getContext }) {
   const el = (id) => document.getElementById(id);
@@ -68,24 +69,7 @@ export function initBulkTable({ mapView, getContext }) {
     });
   }
 
-  function parseText(text) {
-    const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim());
-    const rows = lines.map((l) => l.split(/\t|,|;|\s+/).map((s) => s.trim()).filter(Boolean));
-    if (rows.length && !/\d/.test(rows[0].slice(rows[0].length > 2 ? 1 : 0).join(""))) {
-      rows.shift();
-    }
-    return rows.map((f, i) => {
-      if (f.length >= 4) return [f[0], f[1], f[2], f[3]];
-      if (f.length === 3) {
-        // If all 3 columns are numeric (e.g. XYZ file: X Y Z), auto-generate Point ID
-        if (f.every((v) => /^-?\d+(?:\.\d+)?$/.test(v))) {
-          return [`P${i + 1}`, f[0], f[1], f[2]];
-        }
-        return [f[0], f[1], f[2], "0"];
-      }
-      return [`P${i + 1}`, f[0] ?? "", f[1] ?? "", "0"];
-    });
-  }
+  const parseText = (text) => parseTabularRows(text, "P");
 
   function formatDisplay(dstId, v) {
     if (isGeoSystem(dstId)) {
@@ -161,8 +145,7 @@ export function initBulkTable({ mapView, getContext }) {
   tbEl.addEventListener("click", (e) => {
     const btn = e.target.closest(".x");
     if (btn) {
-      btn.closest("tr").remove();
-      renumber();
+      deleteRowWithUndo(tbEl, btn.closest("tr"), renumber);
     }
   });
 
@@ -198,8 +181,7 @@ export function initBulkTable({ mapView, getContext }) {
     const reader = new FileReader();
     reader.onload = () => {
       const content = String(reader.result || "");
-      const isDxf = f.name.toLowerCase().endsWith(".dxf") || /^\s*0\s*\r?\n\s*SECTION\b/i.test(content);
-      const rows = isDxf ? parseDXF(content) : parseText(content);
+      const rows = isDxfContent(f.name, content) ? parseDXF(content) : parseText(content);
       tbEl.innerHTML = "";
       if (rows.length) fillRows(rows, 0);
       else addRow();

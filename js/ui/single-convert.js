@@ -15,8 +15,8 @@ import {
   splitPastedPair,
   parseAngle
 } from "../core/formatters.js";
-import { fetchElevation } from "../core/geodesy.js?v=5";
-import { getGeoidN } from "../core/geoid.js?v=5";
+import { fetchElevation } from "../core/geodesy.js?v=10";
+import { getGeoidN } from "../core/geoid.js?v=8";
 
 export function initSingleConverter({ mapView, getContext, onStateSync }) {
   const el = (id) => document.getElementById(id);
@@ -25,6 +25,8 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
   const aEl = el("a");
   const bEl = el("b");
   const hEl = el("h");
+  const hLockEl = el("hLock");
+  const hSrcEl = el("hSrc");
   const laEl = el("la");
   const lbEl = el("lb");
   const hintEl = el("hint");
@@ -226,14 +228,17 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     bEl.value = lon.toFixed(7);
     if (h != null && Number.isFinite(h)) {
       hEl.value = String(h);
+      if (hSrcEl) hSrcEl.textContent = "Manual / GPS";
       update(fit);
       return;
     }
     update(fit);
+    if (hLockEl?.checked) return;
     const tok = ++elevTok;
     fetchElevation(lat, lon).then((demH) => {
-      if (tok !== elevTok || demH == null) return;
+      if (tok !== elevTok || demH == null || hLockEl?.checked) return;
       hEl.value = demH.toFixed(1);
+      if (hSrcEl) hSrcEl.textContent = "DEM approx.";
       update(false);
     });
   }
@@ -276,7 +281,12 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     }
     update(false);
   });
-  hEl.addEventListener("change", () => update(false));
+  hEl.addEventListener("change", () => {
+    elevTok++;
+    if (hSrcEl) hSrcEl.textContent = "Manual";
+    if (hLockEl) hLockEl.checked = true;
+    update(false);
+  });
   ["c1", "c2", "c3", "c4"].forEach((id) => {
     el(id)?.addEventListener("change", () => update(false));
   });

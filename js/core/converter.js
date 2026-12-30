@@ -8,9 +8,20 @@ import { PROJ_DEFS } from "../data/validation-data.js";
 const projCache = {};
 const stateProjCache = {};
 let projInitialized = false;
+let injectedProj4 = null;
+
+/**
+ * Inject a custom Proj4js instance for isolated unit testing without mutating globalThis.
+ */
+export function setProj4(instance) {
+  injectedProj4 = instance || null;
+  projInitialized = false;
+  for (const k of Object.keys(projCache)) delete projCache[k];
+  for (const k of Object.keys(stateProjCache)) delete stateProjCache[k];
+}
 
 function getProj4() {
-  return typeof globalThis !== "undefined" ? globalThis.proj4 : null;
+  return injectedProj4 || (typeof globalThis !== "undefined" ? globalThis.proj4 : null);
 }
 
 function ensureProjDefs() {

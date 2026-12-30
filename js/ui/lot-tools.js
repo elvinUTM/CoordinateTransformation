@@ -3,28 +3,20 @@
 // - Measure Area & Perimeter (m², ft², acres, hectares) + boundary bearings & corner coordinates
 // - Client-side KML overlay loader (with color picker and zoom-to-fit)
 
-import { vincentyInverse, formatAzimuthDMS } from "../core/geodesy.js";
+import { vincentyInverse, formatAzimuthDMS, polygonAreaM2 } from "../core/geodesy.js?v=12";
+export { polygonAreaM2 };
 import { forward } from "../core/converter.js";
 import { stateAt, gridForState } from "../data/states.js";
+import { buildSelectOptionsHTML } from "../data/systems.js";
+import {
+  boundsAroundPoint,
+  fetchOsmFeatures,
+  summarizeFeatures,
+  exportFeaturesGeoJSON,
+  exportFeaturesDXF
+} from "../core/features.js?v=11";
 
-/**
- * Compute geodesic polygon area (m²) on a sphere using the mean Earth radius (GRS80).
- * Accurate to better than 0.01% for cadastral/lot-sized polygons.
- */
-export function polygonAreaM2(pts) {
-  if (pts.length < 3) return 0;
-  const R = 6371008.8;
-  const D2R = Math.PI / 180;
-  let sum = 0;
-  for (let i = 0; i < pts.length; i++) {
-    const p1 = pts[i];
-    const p2 = pts[(i + 1) % pts.length];
-    sum += (p2.lon - p1.lon) * D2R * (2 + Math.sin(p1.lat * D2R) + Math.sin(p2.lat * D2R));
-  }
-  return Math.abs((sum * R * R) / 2);
-}
-
-export function initLotTools({ mapView, getContext }) {
+export function initLotTools({ mapView, getContext, getCurrentGeo }) {
   const el = (id) => document.getElementById(id);
   const modeDistBtn = el("mDistBtn");
   const modeAreaBtn = el("mAreaBtn");
@@ -145,6 +137,94 @@ export function initLotTools({ mapView, getContext }) {
   kmlClrBtn?.addEventListener("click", () => {
     mapView.clearKML();
     if (kmlStatusEl) kmlStatusEl.textContent = "";
+  });
+
+  // --- Extract GIS Features (OSM Overpass -> GeoJSON / projected DXF) ---
+  const featRadiusEl = el("featRadius");
+  const featCrsEl = el("featCrs");
+  const featBldEl = el("featBld");
+  const featRoadEl = el("featRoad");
+  const featFetchBtn = el("featFetchBtn");
+  const featGeoJsonBtn = el("featGeoJsonBtn");
+  const featDxfBtn = el("featDxfBtn");
+  const featClrBtn = el("featClrBtn");
+  const featStatusEl = el("featStatus");
+
+  let extractedGeoJSON = null;
+
+  if (featCrsEl) {
+    featCrsEl.innerHTML = buildSelectOptionsHTML();
+    featCrsEl.value = "rso";
+  }
+
+  function downloadText(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  featFetchBtn?.addEventListener("click", async () => {
+    const g = getCurrentGeo?.();
+    if (!g) return;
+    const radiusM = Number(featRadiusEl?.value) || 200;
+    const buildings = Boolean(featBldEl?.checked);
+    const roads = Boolean(featRoadEl?.checked);
+    if (!buildings && !roads) {
+      if (featStatusEl) featStatusEl.innerHTML = '<span class="w">Select Buildings or Roads.</span>';
+      return;
+    }
+    const autoGrid = gridForState(stateAt(g[0], g[1]), g[1]);
+    if (autoGrid && featCrsEl && featCrsEl.value === "rso") {
+      featCrsEl.value = autoGrid;
+    }
+    featFetchBtn.disabled = true;
+    featFetchBtn.textContent = "Fetching...";
+    if (featStatusEl) featStatusEl.textContent = `Querying OpenStreetMap (${radiusM} m radius)...`;
+    try {
+      const bounds = boundsAroundPoint(g[0], g[1], radiusM);
+      const fc = await fetchOsmFeatures(bounds, { buildings, roads });
+      extractedGeoJSON = fc;
+      const counts = summarizeFeatures(fc);
+      mapView.setFeatures(fc);
+      if (featGeoJsonBtn) featGeoJsonBtn.disabled = counts.total === 0;
+      if (featDxfBtn) featDxfBtn.disabled = counts.total === 0;
+      if (featStatusEl) {
+        featStatusEl.textContent = counts.total
+          ? `Extracted ${counts.buildings} building(s), ${counts.roads} road(s). Ready to export.`
+          : "No mapped features found in this radius. Try increasing the radius.";
+      }
+    } catch (err) {
+      if (featStatusEl) featStatusEl.innerHTML = `<span class="w">${err.message}</span>`;
+    } finally {
+      featFetchBtn.disabled = false;
+      featFetchBtn.textContent = "Fetch around pin";
+    }
+  });
+
+  featGeoJsonBtn?.addEventListener("click", () => {
+    if (!extractedGeoJSON) return;
+    const text = exportFeaturesGeoJSON(extractedGeoJSON, {
+      target_crs: featCrsEl?.value || "rso"
+    });
+    downloadText("osm-features-wgs84.geojson", text, "application/geo+json");
+  });
+
+  featDxfBtn?.addEventListener("click", () => {
+    if (!extractedGeoJSON) return;
+    const crsId = featCrsEl?.value || "rso";
+    const dxf = exportFeaturesDXF(extractedGeoJSON, forward, crsId, getContext());
+    downloadText(`osm-features-${crsId}.dxf`, dxf, "application/dxf");
+  });
+
+  featClrBtn?.addEventListener("click", () => {
+    extractedGeoJSON = null;
+    mapView.clearFeatures();
+    if (featGeoJsonBtn) featGeoJsonBtn.disabled = true;
+    if (featDxfBtn) featDxfBtn.disabled = true;
+    if (featStatusEl) featStatusEl.textContent = "Cleared.";
   });
 
   return {
