@@ -25,12 +25,13 @@ export function buildElevationGridCoords(bounds, cols = 15, rows = 15) {
  * Returns { cols, rows, lats, lons, z, minZ, maxZ } where z[j][i] is elevation at (lats[j], lons[i]).
  */
 export async function fetchElevationGrid(bounds, opts = {}) {
-  const {
-    cols = 15,
-    rows = 15,
-    endpoint = DEFAULT_ELEV_URL,
-    fetchImpl = globalThis.fetch
-  } = opts;
+    const {
+      cols = 15,
+      rows = 15,
+      endpoint = DEFAULT_ELEV_URL,
+      fetchImpl = globalThis.fetch,
+      retryDelayMs = 1200
+    } = opts;
   if (typeof fetchImpl !== "function") {
     throw new Error("Fetch API is unavailable in this environment.");
   }
@@ -57,7 +58,7 @@ export async function fetchElevationGrid(bounds, opts = {}) {
     const url = `${endpoint}?latitude=${latStr}&longitude=${lonStr}`;
     let resp = await fetchImpl(url);
     if (resp.status === 429) {
-      await new Promise((res) => setTimeout(res, 1200));
+      await new Promise((res) => setTimeout(res, retryDelayMs));
       resp = await fetchImpl(url);
     }
     if (!resp.ok) throw new Error(`Elevation API returned HTTP ${resp.status}.`);

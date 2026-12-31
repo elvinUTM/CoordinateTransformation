@@ -8,9 +8,11 @@ import {
   scanObservationWindows,
   evaluateSunObstruction,
   evaluateSolarSets,
+  computeROBearing,
   parseDmmss,
   angleDiff
 } from "../js/core/solar.js";
+import { vincentyInverse } from "../js/core/geodesy.js";
 import { almanakDec } from "../js/data/almanak.js";
 
 describe("solar (Cerapan Matahari)", () => {
@@ -83,5 +85,35 @@ describe("solar (Cerapan Matahari)", () => {
     assert.equal(failPair.hasSpread, true);
     assert.equal(failPair.pass, false);
     assert(failPair.spreadSec > 20);
+  });
+
+  it("computes RO grid bearing and distance for projected and geographic CRS", () => {
+    assert.equal(computeROBearing({ isGeo: false, sE: 0, sN: 0, rE: NaN, rN: NaN }), null);
+
+    // 100 m due East in Selangor Cassini -> 90° bearing, 100 m distance
+    const projRO = computeROBearing({
+      isGeo: false,
+      sE: -10885.855,
+      sN: -40885.48,
+      rE: -10785.855,
+      rN: -40885.48,
+      crsId: "cas_selangor",
+      ctx: { epoch: "2000" },
+      inverseFn: inverse
+    });
+    assert(Math.abs(projRO.gridBS - 90) < 1e-6);
+    assert(Math.abs(projRO.roDistM - 100) < 1e-6);
+
+    // Geographic CRS due North -> ~0° azimuth
+    const geoRO = computeROBearing({
+      isGeo: true,
+      lat: 3.139,
+      lon: 101.6869,
+      rE: 101.6869,
+      rN: 3.149,
+      vincentyFn: vincentyInverse
+    });
+    assert(geoRO.gridBS < 0.01 || geoRO.gridBS > 359.99);
+    assert(geoRO.roDistM > 1100 && geoRO.roDistM < 1115);
   });
 });

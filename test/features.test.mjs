@@ -116,4 +116,23 @@ describe("GIS features (OSM Overpass extraction & export)", () => {
     assert(dxf.includes("\nTERRAIN\n"));
     assert(dxf.includes("EOF"));
   });
+
+  it("separates unpaved tracks onto TRACKS_SAND and exports waterway, railway, and powerline layers", () => {
+    const infra = parseOverpassToGeoJSON({
+      elements: [
+        { type: "way", id: 1, tags: { highway: "track" }, geometry: [{ lat: 2.17, lon: 103.21 }, { lat: 2.171, lon: 103.211 }] },
+        { type: "way", id: 2, tags: { waterway: "stream" }, geometry: [{ lat: 2.17, lon: 103.21 }, { lat: 2.172, lon: 103.212 }] },
+        { type: "way", id: 3, tags: { railway: "rail" }, geometry: [{ lat: 2.17, lon: 103.21 }, { lat: 2.173, lon: 103.213 }] },
+        { type: "way", id: 4, tags: { power: "line" }, geometry: [{ lat: 2.17, lon: 103.21 }, { lat: 2.174, lon: 103.214 }] }
+      ]
+    });
+    const counts = summarizeFeatures(infra);
+    assert.deepEqual(counts, { buildings: 0, roads: 1, contours: 0, waterways: 1, railways: 1, power: 1, total: 4 });
+
+    const dxf = exportFeaturesDXF(infra, forward, "cas_johor", { epoch: "2000" });
+    assert(dxf.includes("\nTRACKS_SAND\n"));
+    assert(dxf.includes("\nWATERWAY\n"));
+    assert(dxf.includes("\nRAILWAY\n"));
+    assert(dxf.includes("\nPOWERLINE\n"));
+  });
 });

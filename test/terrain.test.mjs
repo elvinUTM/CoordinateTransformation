@@ -68,4 +68,24 @@ describe("terrain & contour generator", () => {
     assert.equal(tris[0].length, 3);
     assert.deepEqual(tris[0][0], [101.70, 3.15, 10]);
   });
+
+  it("retries once on HTTP 429 and returns empty contours for flat terrain", async () => {
+    const bounds = { south: 3.15, west: 101.70, north: 3.16, east: 101.71 };
+    let calls = 0;
+    const grid = await fetchElevationGrid(bounds, {
+      cols: 3,
+      rows: 3,
+      retryDelayMs: 1,
+      fetchImpl: async () => {
+        calls++;
+        if (calls === 1) return { ok: false, status: 429 };
+        return { ok: true, status: 200, json: async () => ({ elevation: Array(9).fill(50) }) };
+      }
+    });
+    assert.equal(calls, 2);
+    assert.equal(grid.minZ, 50);
+    assert.equal(grid.maxZ, 50);
+    const flatContours = generateContours(grid, 2, 5);
+    assert.equal(flatContours.features.length, 0);
+  });
 });

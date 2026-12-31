@@ -20,8 +20,9 @@ import {
   scanObservationWindows,
   evaluateSunObstruction,
   reduceSet,
-  evaluateSolarSets
-} from "../core/solar.js?v=10";
+  evaluateSolarSets,
+  computeROBearing
+} from "../core/solar.js?v=18";
 
 let almanakMod = null;
 async function getAlmanakLookup() {
@@ -123,30 +124,26 @@ export function initSolarPanel({ mapView, getContext, getActiveGeo }) {
     // Optional RO coordinates -> auto-compute RO grid bearing & distance
     const rE = parseFloat(roEEl?.value);
     const rN = parseFloat(roNEl?.value);
-    let ro = null;
-    let roDistM = null;
+    const roCalc = computeROBearing({
+      isGeo: geo,
+      lat,
+      lon,
+      sE,
+      sN,
+      rE,
+      rN,
+      h,
+      crsId,
+      ctx,
+      inverseFn: inverse,
+      vincentyFn: vincentyInverse
+    });
+    const ro = roCalc?.ro || null;
+    const roDistM = roCalc?.roDistM ?? null;
     let gridBS = parseFloat(bsEl.value);
-    if (Number.isFinite(rE) && Number.isFinite(rN)) {
-      let roLat, roLon, dE, dN;
-      if (geo) {
-        roLat = rN;
-        roLon = rE;
-        const v = vincentyInverse(lat, lon, roLat, roLon);
-        roDistM = v.distance;
-        gridBS = v.fwdAzimuth;
-      } else {
-        const rr = inverse(crsId, rE, rN, h, ctx);
-        roLat = rr[0];
-        roLon = rr[1];
-        dE = rE - sE;
-        dN = rN - sN;
-        roDistM = Math.hypot(dE, dN);
-        gridBS = ((Math.atan2(dE, dN) * 180) / Math.PI + 360) % 360;
-      }
-      if (Number.isFinite(gridBS)) {
-        ro = { lat: roLat, lon: roLon };
-        bsEl.value = gridBS.toFixed(4);
-      }
+    if (roCalc) {
+      gridBS = roCalc.gridBS;
+      bsEl.value = gridBS.toFixed(4);
     }
 
     return {

@@ -113,7 +113,8 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
     stations: [],
     sightline: null,
     sunRay: null,
-    features: null
+    features: null,
+    digitized: null
   };
 
   function buildStyle(baseKey) {
@@ -186,6 +187,11 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
     const featSrc = map.getSource("extracted-features");
     if (featSrc) {
       featSrc.setData(lastState.features || { type: "FeatureCollection", features: [] });
+    }
+
+    const digSrc = map.getSource("digitized-features");
+    if (digSrc) {
+      digSrc.setData(lastState.digitized || { type: "FeatureCollection", features: [] });
     }
   }
 
@@ -265,6 +271,36 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
         paint: {
           "line-color": ["case", ["==", ["get", "major"], true], "#b45309", "#d97706"],
           "line-width": ["case", ["==", ["get", "major"], true], 2.2, 1.1]
+        }
+      });
+    }
+
+    if (!map.getSource("digitized-features")) {
+      map.addSource("digitized-features", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+      map.addLayer({
+        id: "digitized-polygons",
+        type: "fill",
+        source: "digitized-features",
+        filter: ["==", ["geometry-type"], "Polygon"],
+        paint: { "fill-color": ["coalesce", ["get", "color"], "#2563eb"], "fill-opacity": 0.3 }
+      });
+      map.addLayer({
+        id: "digitized-lines",
+        type: "line",
+        source: "digitized-features",
+        filter: ["any", ["==", ["geometry-type"], "LineString"], ["==", ["geometry-type"], "Polygon"]],
+        paint: { "line-color": ["coalesce", ["get", "color"], "#2563eb"], "line-width": 2.8 }
+      });
+      map.addLayer({
+        id: "digitized-points",
+        type: "circle",
+        source: "digitized-features",
+        filter: ["==", ["geometry-type"], "Point"],
+        paint: {
+          "circle-radius": 6,
+          "circle-color": ["coalesce", ["get", "color"], "#16a34a"],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 2
         }
       });
     }
@@ -381,6 +417,31 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
     },
     clearFeatures() {
       lastState.features = null;
+      syncOverlays();
+    },
+    setDigitized(features = [], draft = null) {
+      const gjFeatures = [];
+      const pushItem = (it) => {
+        const pts = it?.coords || [];
+        if (!pts.length) return;
+        const props = { color: it.color || "#2563eb", name: it.name || "" };
+        if (it.type === "Point") {
+          gjFeatures.push({ type: "Feature", properties: props, geometry: { type: "Point", coordinates: [pts[0].lon, pts[0].lat] } });
+        } else if (it.type === "Polygon" && pts.length >= 3) {
+          const ring = pts.map((p) => [p.lon, p.lat]);
+          ring.push(ring[0]);
+          gjFeatures.push({ type: "Feature", properties: props, geometry: { type: "Polygon", coordinates: [ring] } });
+        } else if (pts.length >= 2) {
+          gjFeatures.push({ type: "Feature", properties: props, geometry: { type: "LineString", coordinates: pts.map((p) => [p.lon, p.lat]) } });
+        }
+      };
+      features.forEach(pushItem);
+      if (draft) pushItem(draft);
+      lastState.digitized = { type: "FeatureCollection", features: gjFeatures };
+      syncOverlays();
+    },
+    clearDigitized() {
+      lastState.digitized = null;
       syncOverlays();
     },
     setBuildings(enabled) {

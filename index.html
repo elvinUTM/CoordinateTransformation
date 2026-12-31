@@ -341,6 +341,51 @@
         </div>
 
         <div class="card">
+          <h2>Digitize on Map (CAD / GIS)</h2>
+          <span class="note" style="display:block;margin-bottom:6px">Trace ponds, sand tracks, lots, drains, or utility lines directly over Satellite imagery and export to AutoCAD R12 DXF, GeoJSON, or Excel CSV Schedule.</span>
+          <div class="two">
+            <div>
+              <label for="digLayer">Layer preset</label>
+              <select id="digLayer">
+                <option value="PONDS">PONDS — Pond / Waterbody (Polygon)</option>
+                <option value="TRACKS_SAND">TRACKS_SAND — Sand / Estate Track (Line)</option>
+                <option value="LOT_BOUNDARY">LOT_BOUNDARY — Lot Boundary (Polygon)</option>
+                <option value="BUILDINGS">BUILDINGS — Building / Shed (Polygon)</option>
+                <option value="DRAINS">DRAINS — Drain / Stream (Line)</option>
+                <option value="UTILITY">UTILITY — Gas / TNB / Fence (Line)</option>
+                <option value="FEATURES">FEATURES — Culvert / Pole (Point)</option>
+              </select>
+            </div>
+            <div>
+              <label for="digName">Feature label</label>
+              <input id="digName" placeholder="e.g. Pond 1">
+            </div>
+          </div>
+          <div class="two" style="margin-top:6px;align-items:end">
+            <div>
+              <label for="digBuf">Line buffer ±m <span style="opacity:.75">(optional ROW)</span></label>
+              <input id="digBuf" value="0" inputmode="decimal" placeholder="e.g. 20">
+            </div>
+            <div>
+              <button id="digStartBtn" type="button" style="margin-top:0">Start drawing</button>
+            </div>
+          </div>
+          <div style="margin-top:4px">
+            <button class="g sm" id="digUndoBtn" type="button" disabled>Undo pt</button>
+            <button class="g sm" id="digFinishBtn" type="button" disabled>Finish feature</button>
+            <button class="g sm" id="digCancelBtn" type="button" disabled>Cancel</button>
+          </div>
+          <div id="digStatus" class="note" style="margin-top:6px">Select a layer preset, click <b>Start drawing</b>, then click points on the map.</div>
+          <div id="digList" style="margin-top:8px"></div>
+          <div style="margin-top:6px">
+            <button class="g sm" id="digDxfBtn" type="button" disabled>Export DXF (R12)</button>
+            <button class="g sm" id="digGjBtn" type="button" disabled>Export GeoJSON</button>
+            <button class="g sm" id="digCsvBtn" type="button" disabled>Export CSV Schedule</button>
+            <button class="g sm" id="digClrBtn" type="button" disabled>Clear all</button>
+          </div>
+        </div>
+
+        <div class="card">
           <h2>Extract GIS &amp; Terrain (TopoExport Style)</h2>
           <div class="three">
             <div>
@@ -419,6 +464,6 @@
   <script src="vendor/proj4.js"></script>
   <script src="vendor/ol.js"></script>
   <script src="vendor/geomag.min.js"></script>
-  <script type="module" src="js/main.js?v=16"></script>
+  <script type="module" src="js/main.js?v=18"></script>
 </body>
 </html>

@@ -26,6 +26,8 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
     clearKML() {},
     setFeatures() {},
     clearFeatures() {},
+    setDigitized() {},
+    clearDigitized() {},
     updateSize() {}
   };
 
@@ -272,9 +274,55 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       zIndex: 5
     });
 
+    const digSource = new ol.source.Vector();
+    const lDig = new ol.layer.Vector({
+      source: digSource,
+      style: (f) => {
+        const hex = f.get("color") || "#2563eb";
+        const isDraft = Boolean(f.get("draft"));
+        const lbl = f.get("label") || "";
+        const gType = f.getGeometry().getType();
+        if (gType === "Point") {
+          return new ol.style.Style({
+            image: new ol.style.Circle({
+              radius: isDraft ? 5 : 6,
+              fill: new ol.style.Fill({ color: hex }),
+              stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 })
+            }),
+            text: lbl
+              ? new ol.style.Text({
+                  text: lbl,
+                  offsetY: -14,
+                  font: "700 11px system-ui",
+                  fill: new ol.style.Fill({ color: hex }),
+                  stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+                })
+              : undefined
+          });
+        }
+        return new ol.style.Style({
+          fill: gType === "Polygon" ? new ol.style.Fill({ color: `${hex}33` }) : undefined,
+          stroke: new ol.style.Stroke({
+            color: hex,
+            width: isDraft ? 2.5 : 2.5,
+            lineDash: isDraft ? [6, 4] : undefined
+          }),
+          text: lbl && !isDraft
+            ? new ol.style.Text({
+                text: lbl,
+                font: "700 11px system-ui",
+                fill: new ol.style.Fill({ color: hex }),
+                stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+              })
+            : undefined
+        });
+      },
+      zIndex: 9
+    });
+
     const map = new ol.Map({
       target: "map",
-      layers: [lOSM, lSAT, lTER, lStates, lFeat, lKml, lBulk, lTrav, lLos, lSun, lMeas, lPin],
+      layers: [lOSM, lSAT, lTER, lStates, lFeat, lKml, lBulk, lTrav, lLos, lSun, lMeas, lDig, lPin],
       view: new ol.View({
         center: ol.proj.fromLonLat([109.5, 4.2]),
         zoom: Number.isFinite(initialZoom) ? initialZoom : 6,
@@ -474,6 +522,43 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       },
       clearFeatures() {
         featSource.clear();
+      },
+      setDigitized(features = [], draft = null) {
+        digSource.clear();
+        const addItem = (item, isDraft) => {
+          const pts = item?.coords || [];
+          if (!pts.length) return;
+          const coords = pts.map((p) => ol.proj.fromLonLat([p.lon, p.lat]));
+          let geom = null;
+          if (item.type === "Point") {
+            geom = new ol.geom.Point(coords[0]);
+          } else if (item.type === "Polygon" && coords.length >= 3) {
+            geom = new ol.geom.Polygon([[...coords, coords[0]]]);
+          } else if (coords.length >= 2) {
+            geom = new ol.geom.LineString(coords);
+          }
+          if (geom) {
+            const f = new ol.Feature(geom);
+            f.set("color", item.color || "#2563eb");
+            f.set("label", item.name || "");
+            f.set("draft", isDraft);
+            digSource.addFeature(f);
+          }
+          if (isDraft) {
+            coords.forEach((c, idx) => {
+              const vf = new ol.Feature(new ol.geom.Point(c));
+              vf.set("color", item.color || "#2563eb");
+              vf.set("label", `${idx + 1}`);
+              vf.set("draft", true);
+              digSource.addFeature(vf);
+            });
+          }
+        };
+        features.forEach((it) => addItem(it, false));
+        if (draft) addItem(draft, true);
+      },
+      clearDigitized() {
+        digSource.clear();
       },
       updateSize() {
         map.updateSize();

@@ -5,13 +5,13 @@ import { buildSelectOptionsHTML, REGISTRY } from "./data/systems.js";
 import { stateAt, gridForState } from "./data/states.js";
 import { forward } from "./core/converter.js";
 import { loadGeoid, getGeoidN } from "./core/geoid.js?v=8";
-import { createMapView } from "./ui/map-view.js?v=16";
-import { createMap3D } from "./ui/map-3d.js?v=16";
+import { createMapView } from "./ui/map-view.js?v=17";
+import { createMap3D } from "./ui/map-3d.js?v=17";
 import { initSingleConverter } from "./ui/single-convert.js?v=10";
 import { initBulkTable } from "./ui/bulk-table.js?v=8";
 import { initTraverseTool } from "./ui/traverse-line.js?v=10";
-import { initSolarPanel } from "./ui/solar-panel.js?v=15";
-import { initLotTools } from "./ui/lot-tools.js?v=16";
+import { initSolarPanel } from "./ui/solar-panel.js?v=18";
+import { initLotTools } from "./ui/lot-tools.js?v=17";
 
 function readHashState() {
   const hash = window.location.hash.replace(/^#/, "");
@@ -191,6 +191,8 @@ document.addEventListener("DOMContentLoaded", () => {
     clearKML() { mapView2D.clearKML(); },
     setFeatures(gj) { mapView2D.setFeatures(gj); map3D.setFeatures(gj); },
     clearFeatures() { mapView2D.clearFeatures(); map3D.clearFeatures(); },
+    setDigitized(f, d) { mapView2D.setDigitized(f, d); map3D.setDigitized(f, d); },
+    clearDigitized() { mapView2D.clearDigitized(); map3D.clearDigitized(); },
     updateSize() { mapView2D.updateSize(); map3D.resize(); }
   };
 

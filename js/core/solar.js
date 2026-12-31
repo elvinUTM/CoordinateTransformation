@@ -413,3 +413,39 @@ export function evaluateSolarSets(results, roTarget = null, toleranceSec = 20) {
   const miscloseSec = Number.isFinite(roTarget) ? angleDiff(meanGrid, roTarget) * 3600 : null;
   return { meanGrid, spreadSec, hasSpread, pass, miscloseSec };
 }
+
+/**
+ * Pure RO (backsight) bearing & distance resolver from Station and RO coordinates.
+ * Works for both projected grids (E/N) and geographic CRS (Lon/Lat) via injected inverseFn & vincentyFn.
+ */
+export function computeROBearing({
+  isGeo = false,
+  lat,
+  lon,
+  sE,
+  sN,
+  rE,
+  rN,
+  h = 0,
+  crsId = "rso",
+  ctx = {},
+  inverseFn,
+  vincentyFn
+}) {
+  if (!Number.isFinite(rE) || !Number.isFinite(rN)) return null;
+  if (isGeo) {
+    const roLat = rN;
+    const roLon = rE;
+    const v = vincentyFn(lat, lon, roLat, roLon);
+    if (!Number.isFinite(v?.fwdAzimuth)) return null;
+    return { ro: { lat: roLat, lon: roLon }, roDistM: v.distance, gridBS: v.fwdAzimuth };
+  }
+  if (!Number.isFinite(sE) || !Number.isFinite(sN)) return null;
+  const rr = inverseFn(crsId, rE, rN, h, ctx);
+  const dE = rE - sE;
+  const dN = rN - sN;
+  const roDistM = Math.hypot(dE, dN);
+  if (roDistM < 1e-6) return null;
+  const gridBS = ((Math.atan2(dE, dN) * 180) / Math.PI + 360) % 360;
+  return { ro: { lat: rr[0], lon: rr[1] }, roDistM, gridBS };
+}
