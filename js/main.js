@@ -5,13 +5,13 @@ import { buildSelectOptionsHTML, REGISTRY } from "./data/systems.js";
 import { stateAt, gridForState } from "./data/states.js";
 import { forward } from "./core/converter.js";
 import { loadGeoid, getGeoidN } from "./core/geoid.js?v=8";
-import { createMapView } from "./ui/map-view.js?v=11";
-import { createMap3D } from "./ui/map-3d.js?v=11";
+import { createMapView } from "./ui/map-view.js?v=16";
+import { createMap3D } from "./ui/map-3d.js?v=16";
 import { initSingleConverter } from "./ui/single-convert.js?v=10";
 import { initBulkTable } from "./ui/bulk-table.js?v=8";
 import { initTraverseTool } from "./ui/traverse-line.js?v=10";
 import { initSolarPanel } from "./ui/solar-panel.js?v=15";
-import { initLotTools } from "./ui/lot-tools.js?v=12";
+import { initLotTools } from "./ui/lot-tools.js?v=16";
 
 function readHashState() {
   const hash = window.location.hash.replace(/^#/, "");

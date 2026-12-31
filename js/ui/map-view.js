@@ -239,6 +239,26 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
     const lFeat = new ol.layer.Vector({
       source: featSource,
       style: (f) => {
+        const kind = f.get("kind");
+        if (kind === "contour") {
+          const major = Boolean(f.get("major"));
+          const elev = f.get("elevation");
+          return new ol.style.Style({
+            stroke: new ol.style.Stroke({
+              color: major ? "#b45309" : "rgba(180, 83, 9, 0.55)",
+              width: major ? 2 : 1
+            }),
+            text: major && elev != null
+              ? new ol.style.Text({
+                  text: `${elev}m`,
+                  placement: "line",
+                  font: "600 10px system-ui",
+                  fill: new ol.style.Fill({ color: "#92400e" }),
+                  stroke: new ol.style.Stroke({ color: "#ffffff", width: 2.5 })
+                })
+              : undefined
+          });
+        }
         if (f.getGeometry().getType() === "LineString") {
           return new ol.style.Style({
             stroke: new ol.style.Stroke({ color: "#475569", width: 2 })

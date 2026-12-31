@@ -254,8 +254,18 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
         id: "extracted-lines",
         type: "line",
         source: "extracted-features",
-        filter: ["==", ["geometry-type"], "LineString"],
+        filter: ["all", ["==", ["geometry-type"], "LineString"], ["!=", ["get", "kind"], "contour"]],
         paint: { "line-color": "#475569", "line-width": 2.5 }
+      });
+      map.addLayer({
+        id: "extracted-contours",
+        type: "line",
+        source: "extracted-features",
+        filter: ["==", ["get", "kind"], "contour"],
+        paint: {
+          "line-color": ["case", ["==", ["get", "major"], true], "#b45309", "#d97706"],
+          "line-width": ["case", ["==", ["get", "major"], true], 2.2, 1.1]
+        }
       });
     }
     syncOverlays();

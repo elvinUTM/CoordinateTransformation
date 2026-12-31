@@ -14,7 +14,12 @@ import {
   summarizeFeatures,
   exportFeaturesGeoJSON,
   exportFeaturesDXF
-} from "../core/features.js?v=11";
+} from "../core/features.js?v=16";
+import {
+  fetchElevationGrid,
+  generateContours,
+  buildTerrainMeshTriangles
+} from "../core/terrain.js?v=16";
 
 export function initLotTools({ mapView, getContext, getCurrentGeo }) {
   const el = (id) => document.getElementById(id);
@@ -139,11 +144,14 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     if (kmlStatusEl) kmlStatusEl.textContent = "";
   });
 
-  // --- Extract GIS Features (OSM Overpass -> GeoJSON / projected DXF) ---
+  // --- Extract GIS & Terrain (OSM Overpass + DEM Contours & 3D Terrain -> GeoJSON / AutoCAD R12 DXF) ---
   const featRadiusEl = el("featRadius");
+  const featContourIntEl = el("featContourInt");
   const featCrsEl = el("featCrs");
   const featBldEl = el("featBld");
   const featRoadEl = el("featRoad");
+  const featContourEl = el("featContour");
+  const featTerrainEl = el("featTerrain");
   const featFetchBtn = el("featFetchBtn");
   const featGeoJsonBtn = el("featGeoJsonBtn");
   const featDxfBtn = el("featDxfBtn");
@@ -151,6 +159,7 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
   const featStatusEl = el("featStatus");
 
   let extractedGeoJSON = null;
+  let extractedTerrainTriangles = [];
 
   if (featCrsEl) {
     featCrsEl.innerHTML = buildSelectOptionsHTML();
@@ -170,10 +179,13 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     const g = getCurrentGeo?.();
     if (!g) return;
     const radiusM = Number(featRadiusEl?.value) || 200;
+    const contourInt = Number(featContourIntEl?.value) || 2;
     const buildings = Boolean(featBldEl?.checked);
     const roads = Boolean(featRoadEl?.checked);
-    if (!buildings && !roads) {
-      if (featStatusEl) featStatusEl.innerHTML = '<span class="w">Select Buildings or Roads.</span>';
+    const wantContours = Boolean(featContourEl?.checked);
+    const wantTerrain = Boolean(featTerrainEl?.checked);
+    if (!buildings && !roads && !wantContours && !wantTerrain) {
+      if (featStatusEl) featStatusEl.innerHTML = '<span class="w">Select at least one layer (Buildings, Roads, Contours, or 3D Terrain).</span>';
       return;
     }
     const autoGrid = gridForState(stateAt(g[0], g[1]), g[1]);
@@ -182,19 +194,45 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     }
     featFetchBtn.disabled = true;
     featFetchBtn.textContent = "Fetching...";
-    if (featStatusEl) featStatusEl.textContent = `Querying OpenStreetMap (${radiusM} m radius)...`;
+    if (featStatusEl) featStatusEl.textContent = `Fetching GIS & terrain (${radiusM} m radius)...`;
     try {
       const bounds = boundsAroundPoint(g[0], g[1], radiusM);
-      const fc = await fetchOsmFeatures(bounds, { buildings, roads });
-      extractedGeoJSON = fc;
-      const counts = summarizeFeatures(fc);
-      mapView.setFeatures(fc);
+      const osmPromise = buildings || roads
+        ? fetchOsmFeatures(bounds, { buildings, roads })
+        : Promise.resolve({ type: "FeatureCollection", features: [] });
+      const elevPromise = wantContours || wantTerrain
+        ? fetchElevationGrid(bounds, { cols: 15, rows: 15 })
+        : Promise.resolve(null);
+
+      const [osmFc, elevGrid] = await Promise.all([osmPromise, elevPromise]);
+      const contourFc = wantContours && elevGrid
+        ? generateContours(elevGrid, contourInt, 5)
+        : { type: "FeatureCollection", features: [] };
+
+      extractedGeoJSON = {
+        type: "FeatureCollection",
+        features: [...osmFc.features, ...contourFc.features]
+      };
+      extractedTerrainTriangles = wantTerrain && elevGrid
+        ? buildTerrainMeshTriangles(elevGrid)
+        : [];
+
+      const counts = summarizeFeatures(extractedGeoJSON);
+      const hasAny = counts.total > 0 || extractedTerrainTriangles.length > 0;
+      mapView.setFeatures(extractedGeoJSON);
       if (featGeoJsonBtn) featGeoJsonBtn.disabled = counts.total === 0;
-      if (featDxfBtn) featDxfBtn.disabled = counts.total === 0;
+      if (featDxfBtn) featDxfBtn.disabled = !hasAny;
+
       if (featStatusEl) {
-        featStatusEl.textContent = counts.total
-          ? `Extracted ${counts.buildings} building(s), ${counts.roads} road(s). Ready to export.`
-          : "No mapped features found in this radius. Try increasing the radius.";
+        const parts = [];
+        if (buildings) parts.push(`${counts.buildings} building(s)`);
+        if (roads) parts.push(`${counts.roads} road(s)`);
+        if (wantContours) parts.push(`${counts.contours} contour(s) @ ${contourInt}m`);
+        if (wantTerrain) parts.push(`${extractedTerrainTriangles.length} 3DFACE terrain mesh`);
+        const elevRange = elevGrid ? ` · Elev ${elevGrid.minZ.toFixed(1)}–${elevGrid.maxZ.toFixed(1)} m` : "";
+        featStatusEl.textContent = hasAny
+          ? `Extracted ${parts.join(", ")}${elevRange}. Ready to export.`
+          : "No features found in this radius. Try increasing the radius.";
       }
     } catch (err) {
       if (featStatusEl) featStatusEl.innerHTML = `<span class="w">${err.message}</span>`;
@@ -209,18 +247,25 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     const text = exportFeaturesGeoJSON(extractedGeoJSON, {
       target_crs: featCrsEl?.value || "rso"
     });
-    downloadText("osm-features-wgs84.geojson", text, "application/geo+json");
+    downloadText("gis-terrain-wgs84.geojson", text, "application/geo+json");
   });
 
   featDxfBtn?.addEventListener("click", () => {
-    if (!extractedGeoJSON) return;
+    if (!extractedGeoJSON && !extractedTerrainTriangles.length) return;
     const crsId = featCrsEl?.value || "rso";
-    const dxf = exportFeaturesDXF(extractedGeoJSON, forward, crsId, getContext());
-    downloadText(`osm-features-${crsId}.dxf`, dxf, "application/dxf");
+    const dxf = exportFeaturesDXF(
+      extractedGeoJSON || { type: "FeatureCollection", features: [] },
+      forward,
+      crsId,
+      getContext(),
+      { terrainTriangles: extractedTerrainTriangles }
+    );
+    downloadText(`topo-gis-${crsId}.dxf`, dxf, "application/dxf");
   });
 
   featClrBtn?.addEventListener("click", () => {
     extractedGeoJSON = null;
+    extractedTerrainTriangles = [];
     mapView.clearFeatures();
     if (featGeoJsonBtn) featGeoJsonBtn.disabled = true;
     if (featDxfBtn) featDxfBtn.disabled = true;

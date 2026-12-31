@@ -21,15 +21,21 @@ export function boundsAroundPoint(lat, lon, radiusM = 200) {
 }
 
 /**
- * Build an Overpass QL query for buildings and/or roads within bounds.
+ * Build an Overpass QL query for buildings, roads, waterways, railways, and power lines within bounds.
  */
-export function buildOverpassQuery(bounds, { buildings = true, roads = false } = {}) {
+export function buildOverpassQuery(bounds, { buildings = true, roads = false, waterways = false, railways = false, power = false } = {}) {
   const bbox = `${bounds.south},${bounds.west},${bounds.north},${bounds.east}`;
   const clauses = [];
   if (buildings) clauses.push(`way["building"](${bbox});`);
   if (roads) clauses.push(`way["highway"](${bbox});`);
-  if (!clauses.length) throw new Error("Select at least one feature type (Buildings or Roads).");
-  return `[out:json][timeout:25];(${clauses.join("")});out geom;`;
+  if (waterways) {
+    clauses.push(`way["waterway"](${bbox});`);
+    clauses.push(`way["natural"="water"](${bbox});`);
+  }
+  if (railways) clauses.push(`way["railway"](${bbox});`);
+  if (power) clauses.push(`way["power"~"line|minor_line"](${bbox});`);
+  if (!clauses.length) throw new Error("Select at least one feature type.");
+  return `[out:json][timeout:30];(${clauses.join("")});out geom;`;
 }
 
 /**
@@ -43,13 +49,12 @@ export function parseOverpassToGeoJSON(data) {
     if (el.type !== "way" || !Array.isArray(el.geometry) || el.geometry.length < 2) continue;
     const tags = el.tags || {};
     const coords = el.geometry.map((p) => [p.lon, p.lat]);
-    const isBuilding = Boolean(tags.building);
     const isClosed =
       coords.length >= 4 &&
       coords[0][0] === coords[coords.length - 1][0] &&
       coords[0][1] === coords[coords.length - 1][1];
 
-    if (isBuilding && isClosed) {
+    if (tags.building && isClosed) {
       features.push({
         type: "Feature",
         properties: {
@@ -61,6 +66,30 @@ export function parseOverpassToGeoJSON(data) {
           height: tags.height || ""
         },
         geometry: { type: "Polygon", coordinates: [coords] }
+      });
+    } else if (tags.natural === "water" && isClosed) {
+      features.push({
+        type: "Feature",
+        properties: { osm_id: el.id, kind: "water", name: tags.name || "" },
+        geometry: { type: "Polygon", coordinates: [coords] }
+      });
+    } else if (tags.waterway) {
+      features.push({
+        type: "Feature",
+        properties: { osm_id: el.id, kind: "waterway", waterway: tags.waterway, name: tags.name || "" },
+        geometry: { type: "LineString", coordinates: coords }
+      });
+    } else if (tags.railway) {
+      features.push({
+        type: "Feature",
+        properties: { osm_id: el.id, kind: "railway", railway: tags.railway, name: tags.name || "" },
+        geometry: { type: "LineString", coordinates: coords }
+      });
+    } else if (tags.power) {
+      features.push({
+        type: "Feature",
+        properties: { osm_id: el.id, kind: "power", power: tags.power, voltage: tags.voltage || "" },
+        geometry: { type: "LineString", coordinates: coords }
       });
     } else if (tags.highway) {
       features.push({
@@ -80,22 +109,28 @@ export function parseOverpassToGeoJSON(data) {
 }
 
 /**
- * Fetch OSM building/road footprints from Overpass API with optional DI fetchImpl.
+ * Fetch OSM footprints from Overpass API with optional DI fetchImpl.
  */
 export async function fetchOsmFeatures(bounds, opts = {}) {
   const {
     buildings = true,
     roads = false,
+    waterways = false,
+    railways = false,
+    power = false,
     endpoint = DEFAULT_OVERPASS_URL,
     fetchImpl = globalThis.fetch
   } = opts;
   if (typeof fetchImpl !== "function") {
     throw new Error("Fetch API is unavailable in this environment.");
   }
-  const query = buildOverpassQuery(bounds, { buildings, roads });
+  const query = buildOverpassQuery(bounds, { buildings, roads, waterways, railways, power });
   const resp = await fetchImpl(endpoint, {
     method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      Accept: "application/json"
+    },
     body: `data=${encodeURIComponent(query)}`
   });
   if (!resp.ok) {
@@ -106,16 +141,33 @@ export async function fetchOsmFeatures(bounds, opts = {}) {
 }
 
 /**
- * Count buildings and roads in a GeoJSON FeatureCollection.
+ * Count buildings, roads, waterways, railways, powerlines, and contours in a GeoJSON FeatureCollection.
  */
 export function summarizeFeatures(geojson) {
   let buildings = 0;
   let roads = 0;
+  let contours = 0;
+  let waterways = 0;
+  let railways = 0;
+  let power = 0;
   for (const f of geojson?.features || []) {
-    if (f?.properties?.kind === "building") buildings++;
-    else if (f?.properties?.kind === "road") roads++;
+    const k = f?.properties?.kind;
+    if (k === "building") buildings++;
+    else if (k === "road") roads++;
+    else if (k === "contour") contours++;
+    else if (k === "waterway" || k === "water") waterways++;
+    else if (k === "railway") railways++;
+    else if (k === "power") power++;
   }
-  return { buildings, roads, total: buildings + roads };
+  return {
+    buildings,
+    roads,
+    contours,
+    waterways,
+    railways,
+    power,
+    total: buildings + roads + contours + waterways + railways + power
+  };
 }
 
 /**
@@ -125,8 +177,8 @@ export function exportFeaturesGeoJSON(geojson, meta = {}) {
   const out = {
     type: "FeatureCollection",
     properties: {
-      source: "OpenStreetMap (Overpass API) — ODbL 1.0",
-      note: "Preliminary GIS context only; verify critical boundaries in the field.",
+      source: "OpenStreetMap (Overpass API) & Copernicus DEM (Open-Meteo)",
+      note: "Preliminary GIS/terrain context only; verify critical boundaries and levels in the field.",
       ...meta
     },
     features: geojson?.features || []
@@ -135,18 +187,35 @@ export function exportFeaturesGeoJSON(geojson, meta = {}) {
 }
 
 /**
- * Reproject GeoJSON buildings/roads via forwardFn(crsId, lat, lon, h, ctx) -> { v: [E, N] }
- * and serialize as AutoCAD DXF R12-compatible LWPOLYLINE entities on BUILDINGS / ROADS layers.
+ * Reproject GeoJSON buildings, roads, contours, and optional 3D terrain mesh triangles
+ * via forwardFn(crsId, lat, lon, h, ctx) -> { v: [E, N] } and serialize as strict AutoCAD R12 DXF
+ * (AC1009: POLYLINE+VERTEX+SEQEND, TEXT contour labels, and 3DFACE terrain surface).
+ * Avoids R2000-only LWPOLYLINE / group code 90 so every AutoCAD / Civil 3D / BricsCAD opens cleanly.
  */
-export function exportFeaturesDXF(geojson, forwardFn, crsId, ctx = {}) {
+export function exportFeaturesDXF(geojson, forwardFn, crsId, ctx = {}, opts = {}) {
+  const terrainTriangles = Array.isArray(opts.terrainTriangles) ? opts.terrainTriangles : [];
+  const labelHeight = Number(opts.labelHeight) || 2.5;
+
   const lines = [
     "0", "SECTION", "2", "HEADER",
-    "9", "$INSUNITS", "70", "6",
+    "9", "$ACADVER", "1", "AC1009",
+    "9", "$MEASUREMENT", "70", "1",
     "0", "ENDSEC",
     "0", "SECTION", "2", "TABLES",
-    "0", "TABLE", "2", "LAYER", "70", "2",
+    "0", "TABLE", "2", "LTYPE", "70", "1",
+    "0", "LTYPE", "2", "CONTINUOUS", "70", "0", "3", "Solid line", "72", "65", "73", "0", "40", "0.0",
+    "0", "ENDTAB",
+    "0", "TABLE", "2", "LAYER", "70", "10",
     "0", "LAYER", "2", "BUILDINGS", "70", "0", "62", "5", "6", "CONTINUOUS",
     "0", "LAYER", "2", "ROADS", "70", "0", "62", "8", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "TRACKS_SAND", "70", "0", "62", "2", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "WATERWAY", "70", "0", "62", "4", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "RAILWAY", "70", "0", "62", "1", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "POWERLINE", "70", "0", "62", "6", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "CONTOUR_MINOR", "70", "0", "62", "34", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "CONTOUR_MAJOR", "70", "0", "62", "30", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "CONTOUR_LABEL", "70", "0", "62", "30", "6", "CONTINUOUS",
+    "0", "LAYER", "2", "TERRAIN", "70", "0", "62", "9", "6", "CONTINUOUS",
     "0", "ENDTAB",
     "0", "ENDSEC",
     "0", "SECTION", "2", "ENTITIES"
@@ -159,27 +228,88 @@ export function exportFeaturesDXF(geojson, forwardFn, crsId, ctx = {}) {
     const ring = isPoly ? geom.coordinates?.[0] : geom.type === "LineString" ? geom.coordinates : null;
     if (!Array.isArray(ring) || ring.length < 2) continue;
 
-    // For closed polygon rings in DXF LWPOLYLINE, drop duplicate closing vertex and set flag 1
+    // For closed polygon rings in DXF POLYLINE, drop duplicate closing vertex and set flag 70=1
     const verts = isPoly && ring.length > 2 &&
       ring[0][0] === ring[ring.length - 1][0] &&
       ring[0][1] === ring[ring.length - 1][1]
       ? ring.slice(0, -1)
       : ring;
 
+    const elev = Number.isFinite(f?.properties?.elevation) ? Number(f.properties.elevation) : 0;
     const proj = [];
     for (const [lon, lat] of verts) {
-      const res = forwardFn(crsId, lat, lon, 0, ctx);
+      const res = forwardFn(crsId, lat, lon, elev, ctx);
       if (res?.v && Number.isFinite(res.v[0]) && Number.isFinite(res.v[1])) {
         proj.push(res.v);
       }
     }
     if (proj.length < 2) continue;
 
-    const layer = f?.properties?.kind === "building" ? "BUILDINGS" : "ROADS";
-    lines.push("0", "LWPOLYLINE", "8", layer, "90", String(proj.length), "70", isPoly ? "1" : "0");
+    const kind = f?.properties?.kind;
+    let layer = "ROADS";
+    if (kind === "building") layer = "BUILDINGS";
+    else if (kind === "road" && ["track", "path", "service"].includes(f?.properties?.highway)) layer = "TRACKS_SAND";
+    else if (kind === "waterway" || kind === "water") layer = "WATERWAY";
+    else if (kind === "railway") layer = "RAILWAY";
+    else if (kind === "power") layer = "POWERLINE";
+    else if (kind === "contour") layer = f.properties.major ? "CONTOUR_MAJOR" : "CONTOUR_MINOR";
+
+    const elevStr = elev.toFixed(3);
+    lines.push(
+      "0", "POLYLINE",
+      "8", layer,
+      "66", "1",
+      "10", "0.0",
+      "20", "0.0",
+      "30", elevStr,
+      "70", isPoly ? "1" : "0"
+    );
     for (const [e, n] of proj) {
-      lines.push("10", e.toFixed(3), "20", n.toFixed(3));
+      lines.push(
+        "0", "VERTEX",
+        "8", layer,
+        "10", e.toFixed(3),
+        "20", n.toFixed(3),
+        "30", elevStr
+      );
     }
+    lines.push("0", "SEQEND", "8", layer);
+
+    // Place elevation TEXT label at midpoint of major contours
+    if (kind === "contour" && f.properties.major && proj.length >= 2) {
+      const mid = proj[Math.floor(proj.length / 2)];
+      lines.push(
+        "0", "TEXT",
+        "8", "CONTOUR_LABEL",
+        "10", mid[0].toFixed(3),
+        "20", mid[1].toFixed(3),
+        "30", elevStr,
+        "40", labelHeight.toFixed(2),
+        "1", `${Number(elev.toFixed(1))}m`
+      );
+    }
+  }
+
+  // Optional 3D Terrain surface triangles as AutoCAD 3DFACE entities
+  for (const tri of terrainTriangles) {
+    if (!Array.isArray(tri) || tri.length < 3) continue;
+    const pts = [];
+    for (let k = 0; k < 3; k++) {
+      const [lon, lat, z] = tri[k];
+      const res = forwardFn(crsId, lat, lon, z || 0, ctx);
+      if (res?.v && Number.isFinite(res.v[0]) && Number.isFinite(res.v[1])) {
+        pts.push([res.v[0], res.v[1], Number.isFinite(z) ? z : 0]);
+      }
+    }
+    if (pts.length !== 3) continue;
+    lines.push(
+      "0", "3DFACE",
+      "8", "TERRAIN",
+      "10", pts[0][0].toFixed(3), "20", pts[0][1].toFixed(3), "30", pts[0][2].toFixed(3),
+      "11", pts[1][0].toFixed(3), "21", pts[1][1].toFixed(3), "31", pts[1][2].toFixed(3),
+      "12", pts[2][0].toFixed(3), "22", pts[2][1].toFixed(3), "32", pts[2][2].toFixed(3),
+      "13", pts[2][0].toFixed(3), "23", pts[2][1].toFixed(3), "33", pts[2][2].toFixed(3)
+    );
   }
 
   lines.push("0", "ENDSEC", "0", "EOF");

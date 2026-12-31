@@ -60,7 +60,15 @@ describe("GIS features (OSM Overpass extraction & export)", () => {
     assert.equal(fc.features[0].geometry.type, "Polygon");
     assert.equal(fc.features[0].properties.name, "Menara Test");
     assert.equal(fc.features[1].geometry.type, "LineString");
-    assert.deepEqual(summarizeFeatures(fc), { buildings: 1, roads: 1, total: 2 });
+    assert.deepEqual(summarizeFeatures(fc), {
+      buildings: 1,
+      roads: 1,
+      contours: 0,
+      waterways: 0,
+      railways: 0,
+      power: 0,
+      total: 2
+    });
   });
 
   it("fetches features via injected fetchImpl and handles HTTP errors", async () => {
@@ -77,17 +85,35 @@ describe("GIS features (OSM Overpass extraction & export)", () => {
     );
   });
 
-  it("exports valid GeoJSON and projected GDM2000 RSO DXF polylines", () => {
+  it("exports valid GeoJSON and strict AutoCAD R12 DXF (no LWPOLYLINE / code 90) with contours & 3DFACE terrain", () => {
     const fc = parseOverpassToGeoJSON(SAMPLE_OVERPASS);
+    fc.features.push({
+      type: "Feature",
+      properties: { kind: "contour", elevation: 50, major: true },
+      geometry: { type: "LineString", coordinates: [[101.711, 3.1578], [101.712, 3.1578]] }
+    });
     const gjText = exportFeaturesGeoJSON(fc, { target_crs: "rso" });
     const parsed = JSON.parse(gjText);
-    assert.equal(parsed.features.length, 2);
+    assert.equal(parsed.features.length, 3);
     assert.equal(parsed.properties.target_crs, "rso");
 
-    const dxf = exportFeaturesDXF(fc, forward, "rso", { epoch: "2000" });
-    assert(dxf.includes("LWPOLYLINE"));
+    const tris = [
+      [[101.711, 3.1578, 48], [101.712, 3.1578, 50], [101.712, 3.1588, 52]]
+    ];
+    const dxf = exportFeaturesDXF(fc, forward, "rso", { epoch: "2000" }, { terrainTriangles: tris });
+    assert(dxf.includes("$ACADVER\n1\nAC1009"));
+    assert(!dxf.includes("LWPOLYLINE"), "Must not emit R2000 LWPOLYLINE");
+    assert(!dxf.includes("\n90\n"), "Must not emit group code 90");
+    assert(dxf.includes("\nPOLYLINE\n"));
+    assert(dxf.includes("\nVERTEX\n"));
+    assert(dxf.includes("\nSEQEND\n"));
     assert(dxf.includes("\nBUILDINGS\n"));
     assert(dxf.includes("\nROADS\n"));
+    assert(dxf.includes("\nCONTOUR_MAJOR\n"));
+    assert(dxf.includes("\nCONTOUR_LABEL\n"));
+    assert(dxf.includes("\nTEXT\n"));
+    assert(dxf.includes("\n3DFACE\n"));
+    assert(dxf.includes("\nTERRAIN\n"));
     assert(dxf.includes("EOF"));
   });
 });
