@@ -19,7 +19,7 @@ import { fetchElevation } from "../core/geodesy.js?v=12";
 import { getGeoidN } from "../core/geoid.js?v=8";
 import { validateGeographicInput, isOutsideRecommendedArea } from "../core/validation.js?v=19";
 
-export function initSingleConverter({ mapView, getContext, onStateSync }) {
+export function initSingleConverter({ mapView, getContext, onStateSync, onInvalidState }) {
   const el = (id) => document.getElementById(id);
   const srcEl = el("src");
   const dstEl = el("dst");
@@ -126,6 +126,7 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     primEl.innerHTML = `<p class="w" role="alert">${errorMsg}</p>`;
     resEl.innerHTML = '<p class="note">No valid coordinate — enter valid coordinates above.</p>';
     siteEl.innerHTML = `<span>Status</span><span class="w">Invalid input — previous point cleared.</span>`;
+    onInvalidState?.(errorMsg);
   }
 
   function paint(geo, detectedState, viaLabel, warningMsg = null) {

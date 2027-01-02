@@ -5,15 +5,17 @@ import { buildSelectOptionsHTML, REGISTRY } from "./data/systems.js";
 import { stateAt, gridForState } from "./data/states.js";
 import { forward } from "./core/converter.js";
 import { loadGeoid, getGeoidN } from "./core/geoid.js?v=8";
-import { createMapView } from "./ui/map-view.js?v=19";
+import { createMapView } from "./ui/map-view.js?v=22";
 import { createMap3D } from "./ui/map-3d.js?v=19";
-import { initSingleConverter } from "./ui/single-convert.js?v=20";
+import { initSingleConverter } from "./ui/single-convert.js?v=21";
 import { initBulkTable } from "./ui/bulk-table.js?v=19";
 import { initTraverseTool } from "./ui/traverse-line.js?v=10";
 import { initSolarPanel } from "./ui/solar-panel.js?v=18";
 import { initLotTools } from "./ui/lot-tools.js?v=20";
 import { initProModal } from "./ui/pro-modal.js?v=19";
 import { initProjectsUI } from "./ui/projects-ui.js?v=19";
+import { initSimpleMode } from "./ui/simple-mode.js?v=22";
+import { initGlossaryTooltips } from "./ui/glossary-ui.js?v=21";
 
 function readHashState() {
   const hash = window.location.hash.replace(/^#/, "");
@@ -155,6 +157,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let singleConv = null;
   let travTool = null;
   let lotTools = null;
+  let simpleMode = null;
+  let uiMode = "simple";
   let is3D = false;
 
   function updateMapReadout(lat, lon, h = null) {
@@ -187,6 +191,10 @@ document.addEventListener("DOMContentLoaded", () => {
     initialBase: initial.base,
     initialZoom: initial.zoom,
     onPickGeo: (lat, lon, fit) => {
+      if (uiMode === "simple" && simpleMode?.handleMapPick(lat, lon)) {
+        updateMapReadout(lat, lon);
+        return;
+      }
       singleConv?.setGeo(lat, lon, fit);
       updateMapReadout(lat, lon);
     },
@@ -202,10 +210,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // Unified proxy so single-convert, bulk-table, and traverse-line update both 2D and 3D seamlessly
   const mapView = {
     pin(g) { mapView2D.pin(g); map3D.pin(g); },
+    clearPin() { mapView2D.clearPin(); },
     fit(g, z) { mapView2D.fit(g, z); map3D.fit(g); },
     setBase(b) { mapView2D.setBase(b); map3D.setBase(b); },
     getBase() { return mapView2D.getBase(); },
     getZoom() { return mapView2D.getZoom(); },
+    setZoom(z) { mapView2D.setZoom(z); },
     bulkClear() { mapView2D.bulkClear(); },
     bulkAdd(g, l) { mapView2D.bulkAdd(g, l); },
     bulkFit() { mapView2D.bulkFit(); },
@@ -290,6 +300,14 @@ document.addEventListener("DOMContentLoaded", () => {
       writeHashState(urlState);
       updateMapReadout(s.lat, s.lon, s.h);
       lotTools?.refreshExtractPreview?.(false);
+    },
+    onInvalidState: () => {
+      mapView.clearPin();
+      const ro = el("mapReadout");
+      if (ro) {
+        ro.innerHTML = `<span class="w">Invalid input — no active point.</span>`;
+        ro.hidden = false;
+      }
     }
   });
 
@@ -307,6 +325,67 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   initProModal();
   initProjectsUI({ singleConv, bulkTable });
+  initGlossaryTooltips();
+
+  function applyUiMode(mode, { persist = true, targetTab = null, highlightImport = false } = {}) {
+    uiMode = mode === "pro" ? "pro" : "simple";
+    const isSimple = uiMode === "simple";
+    document.body.classList.toggle("simple-mode", isSimple);
+    el("appRoot")?.classList.toggle("simple-mode", isSimple);
+    const proWs = el("proWorkspace");
+    if (proWs) proWs.hidden = isSimple;
+    simpleMode?.setActive(isSimple);
+    document.querySelectorAll("#modeSwitch button").forEach((b) => {
+      b.classList.toggle("on", b.dataset.mode === uiMode);
+    });
+    if (persist) {
+      try { localStorage.setItem("mytransform_ui_mode", uiMode); } catch (_) {}
+    }
+    if (!isSimple && targetTab) {
+      document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.p === targetTab));
+      document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.id === `p-${targetTab}`));
+      if (targetTab === "solar") solarPanel.refresh();
+      if (highlightImport && targetTab === "bulk") {
+        const bulkCard = el("p-bulk")?.querySelector(".card");
+        if (bulkCard) {
+          bulkCard.classList.add("highlight-pulse");
+          setTimeout(() => bulkCard.classList.remove("highlight-pulse"), 2200);
+        }
+      }
+    }
+    requestAnimationFrame(() => mapView.updateSize());
+  }
+
+  simpleMode = initSimpleMode({
+    mapView,
+    getContext,
+    onSwitchToPro: (tab, opts) => applyUiMode("pro", { targetTab: tab || "conv", highlightImport: Boolean(opts?.highlightImport) }),
+    onSyncGeo: (lat, lon, h) => {
+      urlState.lat = lat;
+      urlState.lon = lon;
+      urlState.h = h || 0;
+      updateMapReadout(lat, lon, h || 0);
+    },
+    onInvalidState: () => {
+      mapView.clearPin();
+      const ro = el("mapReadout");
+      if (ro) {
+        ro.innerHTML = `<span class="w">Invalid input — no active point.</span>`;
+        ro.hidden = false;
+      }
+    }
+  });
+
+  document.querySelectorAll("#modeSwitch button").forEach((btn) => {
+    btn.addEventListener("click", () => applyUiMode(btn.dataset.mode));
+  });
+
+  // Respect share hash state on initial load; otherwise default to saved preference or "simple"
+  const hasShareHash = window.location.hash.length > 1 &&
+    (initial.lat != null || initial.lon != null || initial.src != null || initial.dst != null);
+  let savedMode = null;
+  try { savedMode = localStorage.getItem("mytransform_ui_mode"); } catch (_) {}
+  applyUiMode(hasShareHash ? "pro" : (savedMode || "simple"), { persist: false });
 
   // Live URL hash synchronization (hashchange)
   window.addEventListener("hashchange", () => {
@@ -332,10 +411,19 @@ document.addEventListener("DOMContentLoaded", () => {
     if (next.gfmt && ["dd", "dms", "ddm"].includes(next.gfmt)) el("gfmt").value = next.gfmt;
     if (next.base) mapView.setBase(next.base);
     if (next.lat != null && next.lon != null) {
-      singleConv.setGeo(next.lat, next.lon, true, next.h);
+      if (uiMode === "simple") applyUiMode("pro", { persist: false });
+      singleConv.setGeo(next.lat, next.lon, false, next.h);
+      if (Number.isFinite(next.zoom)) {
+        mapView.setZoom(next.zoom);
+        urlState.zoom = next.zoom;
+      }
     } else {
       singleConv.syncLabels();
       singleConv.update(false);
+      if (Number.isFinite(next.zoom)) {
+        mapView.setZoom(next.zoom);
+        urlState.zoom = next.zoom;
+      }
     }
   });
 
@@ -391,6 +479,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (mapMode !== "normal") applyMapMode(mapMode);
 
-  // Initial conversion
-  singleConv.update(initial.lat != null && initial.lon != null);
+  // Initial conversion (only auto-run Pro convert when in Pro mode or share hash present)
+  if (uiMode === "pro") {
+    singleConv.update(initial.lat != null && initial.lon != null);
+    if (initial.lat != null && initial.lon != null && Number.isFinite(initial.zoom)) {
+      setTimeout(() => mapView.setZoom(initial.zoom), 350);
+    }
+  }
 });

@@ -6,6 +6,7 @@ import { STATE_POLYGONS } from "../data/states.js";
 export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onViewChange, initialBase = "osm", initialZoom = 6 }) {
   const noop = {
     pin() {},
+    clearPin() {},
     fit() {},
     setBase() {},
     getBase() { return initialBase; },
@@ -285,13 +286,21 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
         const isCircle = f.get("shape") === "circle";
         const lbl = f.get("label") || "";
         if (isCircle) {
-          return new ol.style.Style({
-            stroke: new ol.style.Stroke({
-              color: faded ? "rgba(11, 92, 74, 0.22)" : "rgba(11, 92, 74, 0.45)",
-              width: 1.5,
-              lineDash: [4, 4]
+          return [
+            new ol.style.Style({
+              stroke: new ol.style.Stroke({
+                color: faded ? "rgba(255, 255, 255, 0.55)" : "rgba(255, 255, 255, 0.92)",
+                width: faded ? 3.5 : 4.5
+              })
+            }),
+            new ol.style.Style({
+              stroke: new ol.style.Stroke({
+                color: faded ? "rgba(11, 92, 74, 0.55)" : "#0b5c4a",
+                width: faded ? 2 : 2.5,
+                lineDash: [6, 4]
+              })
             })
-          });
+          ];
         }
         return new ol.style.Style({
           fill: new ol.style.Fill({
@@ -429,7 +438,11 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
 
     return {
       pin(g) {
+        lPin.setVisible(true);
         pinFeature.getGeometry().setCoordinates(ol.proj.fromLonLat([g[1], g[0]]));
+      },
+      clearPin() {
+        lPin.setVisible(false);
       },
       fit(g, targetZoom) {
         const z = targetZoom ?? Math.max(map.getView().getZoom() || 6, 13);
@@ -449,6 +462,11 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       },
       getZoom() {
         return Math.round(map.getView().getZoom() || 6);
+      },
+      setZoom(z) {
+        if (Number.isFinite(z)) {
+          map.getView().setZoom(Math.min(Math.max(z, 2), 20));
+        }
       },
       getCenter() {
         const c = ol.proj.toLonLat(map.getView().getCenter() || [0, 0]);
