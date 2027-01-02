@@ -100,10 +100,11 @@ export function buildMap3DStyle(baseKey, { buildings = true } = {}) {
   };
 }
 
-export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick }) {
+export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick, onMeasurePick }) {
   let map = null;
   let pinMarker = null;
   let drawMode = false;
+  let measureMode = false;
   let lastState = {
     lat: 3.139,
     lon: 101.6869,
@@ -344,7 +345,9 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
 
       map.on("click", (e) => {
         const { lat: cLat, lng: cLon } = e.lngLat;
-        if (drawMode && onSightlinePick) {
+        if (measureMode && onMeasurePick) {
+          onMeasurePick(cLat, cLon);
+        } else if (drawMode && onSightlinePick) {
           onSightlinePick(cLat, cLon);
         } else {
           lastState.lat = cLat;
@@ -409,7 +412,12 @@ export function createMap3D({ containerId = "map3d", onPickGeo, onSightlinePick 
     },
     setDrawMode(enabled) {
       drawMode = Boolean(enabled);
-      if (map) map.getCanvas().style.cursor = drawMode ? "crosshair" : "";
+      if (map) map.getCanvas().style.cursor = drawMode || measureMode ? "crosshair" : "";
+    },
+    setMeasureMode(enabled) {
+      measureMode = Boolean(enabled);
+      if (pinMarker) pinMarker.setDraggable(!measureMode);
+      if (map) map.getCanvas().style.cursor = drawMode || measureMode ? "crosshair" : "";
     },
     setFeatures(geojson) {
       lastState.features = geojson || null;

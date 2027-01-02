@@ -15,8 +15,9 @@ import {
   splitPastedPair,
   parseAngle
 } from "../core/formatters.js";
-import { fetchElevation } from "../core/geodesy.js?v=10";
+import { fetchElevation } from "../core/geodesy.js?v=12";
 import { getGeoidN } from "../core/geoid.js?v=8";
+import { validateGeographicInput, isOutsideRecommendedArea } from "../core/validation.js?v=19";
 
 export function initSingleConverter({ mapView, getContext, onStateSync }) {
   const el = (id) => document.getElementById(id);
@@ -42,6 +43,7 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
 
   let curGeo = null; // [lat, lon, hGdm]
   let revTok = 0;
+  let elevTok = 0;
 
   function axisOrder() {
     return axordEl?.value || "en";
@@ -66,48 +68,74 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     const ctx = getContext();
     const r = REGISTRY[id];
     const f = forward(id, geo[0], geo[1], geo[2], ctx);
+    const finite = Array.isArray(f?.v) && f.v.every(Number.isFinite) && Number.isFinite(f.hOut);
     const sub = [];
+    let scaleK = null;
 
-    if (!r.geo) {
+    if (!r.geo && finite) {
       const info = gridInfo(id, geo[0], geo[1], geo[2], ctx);
-      sub.push(`conv ${formatSignedDMS(info.conv)}`, `k ${info.k.toFixed(6)}`);
-      if (Math.abs(geo[2]) > 1e-4) {
-        sub.push(`csf ${info.csf.toFixed(6)}`);
+      scaleK = info.k;
+      if (Number.isFinite(info.conv) && Number.isFinite(info.k)) {
+        sub.push(`conv ${formatSignedDMS(info.conv)}`, `k ${info.k.toFixed(6)}`);
+        if (Math.abs(geo[2]) > 1e-4 && Number.isFinite(info.csf)) {
+          sub.push(`csf ${info.csf.toFixed(6)}`);
+        }
       }
     }
     if (r.bw7) {
       sub.push("JUPEM 7-param Bursa-Wolf");
     }
-    if (Math.abs(f.hOut - geo[2]) > 1e-4) {
+    if (finite && Math.abs(f.hOut - geo[2]) > 1e-4) {
       sub.push(`h ${f.hOut.toFixed(3)} m`);
     }
 
+    const outsideArea = isOutsideRecommendedArea(id, geo[0], geo[1], scaleK);
+    const badgeHtml = isRecommended && !outsideArea
+      ? '<span class="tag">suits this point</span>'
+      : outsideArea
+        ? '<span class="tag tag-warn">Outside recommended area</span>'
+        : "";
+
     const desc = r.getDesc ? r.getDesc(ctx) : r.desc || "";
-    const copyVal = formatCopyPair(Boolean(r.geo), f.v, f.hOut, axisOrder());
-    const cardLine = !r.geo ? `<small class="mono">${formatSurveyCardinal(f.v)}</small>` : "";
+    const copyVal = finite ? formatCopyPair(Boolean(r.geo), f.v, f.hOut, axisOrder()) : "";
+    const coordDisplay = finite
+      ? formatCoordPair(Boolean(r.geo), f.v, gfmtEl.value, axisOrder())
+      : '<span class="w">Out of projection domain</span>';
+    const cardLine = !r.geo && finite ? `<small class="mono">${formatSurveyCardinal(f.v)}</small>` : "";
 
     return `
       <div class="row">
         <div class="nm">
-          ${r.name}${isRecommended ? '<span class="tag">suits this point</span>' : ""}
+          ${r.name}${badgeHtml}
           <small>${desc}</small>
         </div>
         <div class="vv">
-          <div class="mono">${formatCoordPair(Boolean(r.geo), f.v, gfmtEl.value, axisOrder())}</div>
+          <div class="mono coord-val">${coordDisplay}</div>
           ${cardLine}
           <small>${sub.join(" · ")}</small>
         </div>
-        <button class="cp g" data-copy="${copyVal}">Copy</button>
+        ${finite ? `<button class="cp g" data-copy="${copyVal}">Copy</button>` : ""}
       </div>`;
   }
 
-  function paint(geo, detectedState, viaLabel) {
+  function clearInvalidState(errorMsg) {
+    revTok++;
+    elevTok++;
+    curGeo = null;
+    primhEl.textContent = "Converted result";
+    primEl.innerHTML = `<p class="w" role="alert">${errorMsg}</p>`;
+    resEl.innerHTML = '<p class="note">No valid coordinate — enter valid coordinates above.</p>';
+    siteEl.innerHTML = `<span>Status</span><span class="w">Invalid input — previous point cleared.</span>`;
+  }
+
+  function paint(geo, detectedState, viaLabel, warningMsg = null) {
     const ctx = getContext();
     const dstId = dstEl.value;
     const prevOpen = resEl.querySelector("details")?.open ?? false;
 
     primhEl.textContent = `Converted result: ${REGISTRY[dstId].name}`;
-    primEl.innerHTML = buildSystemRow(dstId, geo, false);
+    const warnHtml = warningMsg ? `<div class="warn-banner">${warningMsg}</div>` : "";
+    primEl.innerHTML = warnHtml + buildSystemRow(dstId, geo, false);
 
     const utmZone = Math.floor((geo[1] + 180) / 6) + 1;
     const recommended = ["geo"];
@@ -190,9 +218,16 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     const hIn = Number.isFinite(hVal) ? hVal : 0;
 
     if (pair.some(Number.isNaN)) {
-      resEl.innerHTML = "";
-      primEl.innerHTML = '<p class="w">Could not read input values. For DMS use e.g. <code>3 08 20.4 N</code>.</p>';
+      clearInvalidState('Could not read input values. For DMS use e.g. <code>3 08 20.4 N</code>.');
       return;
+    }
+
+    if (isGeo) {
+      const check = validateGeographicInput(pair[0], pair[1]);
+      if (!check.valid) {
+        clearInvalidState(check.error);
+        return;
+      }
     }
 
     let geo;
@@ -200,13 +235,19 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
       geo = inverse(srcId, pair[0], pair[1], hIn, getContext());
       if (!geo.every(Number.isFinite)) throw new Error("Non-finite coordinate");
     } catch (_) {
-      primEl.innerHTML = '<p class="w">This position cannot be converted from the chosen system.</p>';
+      clearInvalidState("This position cannot be converted from the chosen system.");
+      return;
+    }
+
+    const geoCheck = validateGeographicInput(geo[0], geo[1]);
+    if (!geoCheck.valid) {
+      clearInvalidState(geoCheck.error);
       return;
     }
 
     curGeo = geo;
     mapView.pin(geo);
-    paint(geo, stateAt(geo[0], geo[1]), "offline outline");
+    paint(geo, stateAt(geo[0], geo[1]), "offline outline", geoCheck.warning);
     if (fitMap) mapView.fit(geo);
     reverseGeocode(geo);
     onStateSync?.({
@@ -218,8 +259,6 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
       gfmt: gfmtEl.value
     });
   }
-
-  let elevTok = 0;
 
   function setGeo(lat, lon, fit = false, h = null) {
     srcEl.value = "geo";
@@ -392,29 +431,109 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
 
   const DEFAULT_HINT = "Accepts DD, DMS (3 08 20.4 N), or survey cardinals (S. 84220.573). Click the map or drag the pin.";
 
-  function showMapStatus(msg, isError = false) {
+  function showMapStatus(msg, { isError = false, sticky = false, retryFn = null } = {}) {
     hintEl.textContent = msg;
     const mapMsg = el("mapmsg");
     if (mapMsg) {
-      mapMsg.textContent = msg;
+      mapMsg.innerHTML = "";
+      const span = document.createElement("span");
+      span.textContent = msg;
+      mapMsg.appendChild(span);
+      if (retryFn) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "g sm";
+        btn.textContent = "Retry";
+        btn.style.margin = "0 0 0 8px";
+        btn.onclick = () => retryFn();
+        mapMsg.appendChild(btn);
+      }
       mapMsg.style.borderColor = isError ? "var(--pin)" : "var(--acc)";
       mapMsg.style.color = isError ? "var(--pin)" : "var(--ink)";
       mapMsg.hidden = false;
       clearTimeout(showMapStatus._t);
-      showMapStatus._t = setTimeout(() => { mapMsg.hidden = true; }, 3500);
+      if (!sticky) {
+        showMapStatus._t = setTimeout(() => { mapMsg.hidden = true; }, 4500);
+      }
     }
+  }
+
+  async function fetchJsonWithTimeout(url, timeoutMs = 6500) {
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const resp = await fetch(url, {
+        headers: { Accept: "application/json" },
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function geocodePlace(q) {
+    const errors = [];
+    let anySucceeded = false;
+    // 1. Primary: Nominatim (biased to Malaysia)
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&viewbox=99.0,7.5,120.0,0.5&q=${encodeURIComponent(q)}`;
+      const json = await fetchJsonWithTimeout(url, 6000);
+      anySucceeded = true;
+      if (Array.isArray(json) && json.length) {
+        return { lat: +json[0].lat, lon: +json[0].lon, label: json[0].display_name || q };
+      }
+      // Empty array -> continue to fallback providers
+    } catch (e) {
+      errors.push(e.message || "Nominatim");
+    }
+    // 2. Fallback: Photon (Komoot OSM geocoder)
+    try {
+      const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1&lat=3.5&lon=102.0`;
+      const json = await fetchJsonWithTimeout(url, 6000);
+      anySucceeded = true;
+      const feat = json?.features?.[0];
+      if (feat?.geometry?.coordinates) {
+        const [lon, lat] = feat.geometry.coordinates;
+        return { lat, lon, label: feat.properties?.name || q };
+      }
+      // Empty features -> continue to Open-Meteo fallback
+    } catch (e) {
+      errors.push(e.message || "Photon");
+    }
+    // 3. Fallback: Open-Meteo Geocoding
+    try {
+      const firstToken = q.split(",")[0].trim();
+      const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(firstToken)}&count=3&language=en&format=json`;
+      const json = await fetchJsonWithTimeout(url, 6000);
+      anySucceeded = true;
+      const results = json?.results || [];
+      if (results.length) {
+        const my = results.find((r) => r.country_code === "MY") || results[0];
+        return { lat: my.latitude, lon: my.longitude, label: `${my.name}${my.admin1 ? ", " + my.admin1 : ""}` };
+      }
+    } catch (e) {
+      errors.push(e.message || "Open-Meteo");
+    }
+    if (anySucceeded) return null;
+    throw new Error(errors[0] || "offline");
   }
 
   async function searchAddress() {
     const q = el("q").value.trim();
-    if (!q) return;
+    if (!q) {
+      showMapStatus("Enter an address, place name, or lat, lon to search.", { isError: true });
+      return;
+    }
 
     // Direct coordinate search only when both parts strictly look like coordinates
     const pair = splitPastedPair(q);
     if (pair && looksLikeAngle(pair[0]) && looksLikeAngle(pair[1])) {
       const lat = parseAngle(pair[0]);
       const lon = parseAngle(pair[1]);
-      if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      const check = validateGeographicInput(lat, lon);
+      if (check.valid) {
         hintEl.textContent = DEFAULT_HINT;
         const mapMsg = el("mapmsg");
         if (mapMsg) mapMsg.hidden = true;
@@ -423,22 +542,36 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
       }
     }
 
-    showMapStatus(`Searching "${q}"...`, false);
+    const qb = el("qb");
+    if (qb) {
+      qb.disabled = true;
+      qb.textContent = "Searching...";
+    }
+    showMapStatus(`Searching "${q}"...`, { isError: false, sticky: true });
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&viewbox=99.0,7.5,120.0,0.5&q=${encodeURIComponent(q)}`;
-      const resp = await fetch(url, { headers: { Accept: "application/json" } });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      if (!json.length) {
-        showMapStatus(`No place found for "${q}".`, true);
+      const hit = await geocodePlace(q);
+      if (!hit) {
+        showMapStatus(`No results for "${q}". Try adding state or country (e.g. "Ipoh, Perak, Malaysia").`, {
+          isError: true,
+          sticky: true,
+          retryFn: searchAddress
+        });
         return;
       }
       hintEl.textContent = DEFAULT_HINT;
-      const mapMsg = el("mapmsg");
-      if (mapMsg) mapMsg.hidden = true;
-      setGeo(+json[0].lat, +json[0].lon, true);
+      showMapStatus(`Found: ${hit.label}`, { isError: false, sticky: false });
+      setGeo(hit.lat, hit.lon, true);
     } catch (err) {
-      showMapStatus(`Search unavailable (${err.message || "offline"}).`, true);
+      showMapStatus(`Search failed (${err.message || "network error"}).`, {
+        isError: true,
+        sticky: true,
+        retryFn: searchAddress
+      });
+    } finally {
+      if (qb) {
+        qb.disabled = false;
+        qb.textContent = "Search";
+      }
     }
   }
 
@@ -447,6 +580,31 @@ export function initSingleConverter({ mapView, getContext, onStateSync }) {
     if (e.key === "Enter") searchAddress();
   });
 
+  function getState() {
+    return {
+      src: srcEl.value,
+      dst: dstEl.value,
+      a: aEl.value,
+      b: bEl.value,
+      h: hEl.value,
+      gfmt: gfmtEl.value,
+      axord: axordEl?.value || "en"
+    };
+  }
+
+  function applyState(st, fit = true) {
+    if (!st) return;
+    if (st.src && REGISTRY[st.src]) srcEl.value = st.src;
+    if (st.dst && REGISTRY[st.dst]) dstEl.value = st.dst;
+    if (st.gfmt) gfmtEl.value = st.gfmt;
+    if (st.axord && axordEl) axordEl.value = st.axord;
+    syncLabels();
+    if (st.a != null) aEl.value = String(st.a);
+    if (st.b != null) bEl.value = String(st.b);
+    if (st.h != null) hEl.value = String(st.h);
+    update(fit);
+  }
+
   syncLabels();
-  return { setGeo, update, syncLabels };
+  return { setGeo, update, syncLabels, getState, applyState };
 }

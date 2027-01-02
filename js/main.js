@@ -5,13 +5,15 @@ import { buildSelectOptionsHTML, REGISTRY } from "./data/systems.js";
 import { stateAt, gridForState } from "./data/states.js";
 import { forward } from "./core/converter.js";
 import { loadGeoid, getGeoidN } from "./core/geoid.js?v=8";
-import { createMapView } from "./ui/map-view.js?v=17";
-import { createMap3D } from "./ui/map-3d.js?v=17";
-import { initSingleConverter } from "./ui/single-convert.js?v=10";
-import { initBulkTable } from "./ui/bulk-table.js?v=8";
+import { createMapView } from "./ui/map-view.js?v=19";
+import { createMap3D } from "./ui/map-3d.js?v=19";
+import { initSingleConverter } from "./ui/single-convert.js?v=20";
+import { initBulkTable } from "./ui/bulk-table.js?v=19";
 import { initTraverseTool } from "./ui/traverse-line.js?v=10";
 import { initSolarPanel } from "./ui/solar-panel.js?v=18";
-import { initLotTools } from "./ui/lot-tools.js?v=17";
+import { initLotTools } from "./ui/lot-tools.js?v=20";
+import { initProModal } from "./ui/pro-modal.js?v=19";
+import { initProjectsUI } from "./ui/projects-ui.js?v=19";
 
 function readHashState() {
   const hash = window.location.hash.replace(/^#/, "");
@@ -78,11 +80,39 @@ document.addEventListener("DOMContentLoaded", () => {
   if (prefs.gfmt) el("gfmt").value = prefs.gfmt;
   if (prefs.axord && el("axord")) el("axord").value = prefs.axord;
 
+  const hashNoticeEl = el("hashNotice");
+  const hashNoticeTextEl = el("hashNoticeText");
+  el("hashNoticeClose")?.addEventListener("click", () => {
+    if (hashNoticeEl) hashNoticeEl.hidden = true;
+  });
+
+  function showHashNotice(msg) {
+    if (!hashNoticeEl || !hashNoticeTextEl) return;
+    hashNoticeTextEl.textContent = msg;
+    hashNoticeEl.hidden = false;
+  }
+
   // 2. Restore URL hash state if present (overrides saved prefs)
   const initial = readHashState();
-  if (initial.src && REGISTRY[initial.src]) el("src").value = initial.src;
-  if (initial.dst && REGISTRY[initial.dst]) el("dst").value = initial.dst;
-  if (initial.gfmt) el("gfmt").value = initial.gfmt;
+  const badHashParams = [];
+  if (initial.src) {
+    if (REGISTRY[initial.src]) el("src").value = initial.src;
+    else {
+      el("src").value = "geo";
+      badHashParams.push(`src="${initial.src}"`);
+    }
+  }
+  if (initial.dst) {
+    if (REGISTRY[initial.dst]) el("dst").value = initial.dst;
+    else {
+      el("dst").value = "rso";
+      badHashParams.push(`dst="${initial.dst}"`);
+    }
+  }
+  if (badHashParams.length) {
+    showHashNotice(`Unrecognized URL parameter (${badHashParams.join(", ")}) — reverted to default CRS.`);
+  }
+  if (initial.gfmt && ["dd", "dms", "ddm"].includes(initial.gfmt)) el("gfmt").value = initial.gfmt;
   if (initial.lat != null && initial.lon != null) {
     el("src").value = "geo";
     el("a").value = initial.lat.toFixed(7);
@@ -149,7 +179,8 @@ document.addEventListener("DOMContentLoaded", () => {
       singleConv?.setGeo(lat, lon, fit);
       updateMapReadout(lat, lon);
     },
-    onSightlinePick: (lat, lon) => travTool?.handleMapPick(lat, lon)
+    onSightlinePick: (lat, lon) => travTool?.handleMapPick(lat, lon),
+    onMeasurePick: (lat, lon) => lotTools?.handleMapPick(lat, lon)
   });
 
   const mapView2D = createMapView({
@@ -183,7 +214,7 @@ document.addEventListener("DOMContentLoaded", () => {
     setSightline(p1, p2) { mapView2D.setSightline(p1, p2); map3D.setSightline(p1, p2); },
     clearSightline() { mapView2D.clearSightline(); map3D.clearSightline(); },
     setDrawMode(en) { mapView2D.setDrawMode(en); map3D.setDrawMode(en); },
-    setMeasureMode(en) { mapView2D.setMeasureMode(en); },
+    setMeasureMode(en) { mapView2D.setMeasureMode(en); map3D.setMeasureMode(en); },
     setMeasureGeometry(pts, mode) { mapView2D.setMeasureGeometry(pts, mode); },
     setSunRay(o, t, lbl) { mapView2D.setSunRay(o, t, lbl); map3D.setSunRay(o, t); },
     clearSunRay() { mapView2D.clearSunRay(); map3D.clearSunRay(); },
@@ -191,6 +222,9 @@ document.addEventListener("DOMContentLoaded", () => {
     clearKML() { mapView2D.clearKML(); },
     setFeatures(gj) { mapView2D.setFeatures(gj); map3D.setFeatures(gj); },
     clearFeatures() { mapView2D.clearFeatures(); map3D.clearFeatures(); },
+    setExtractPreview(p, opts) { mapView2D.setExtractPreview(p, opts); },
+    clearExtractPreview() { mapView2D.clearExtractPreview(); },
+    getMetersPerPixel() { return mapView2D.getMetersPerPixel(); },
     setDigitized(f, d) { mapView2D.setDigitized(f, d); map3D.setDigitized(f, d); },
     clearDigitized() { mapView2D.clearDigitized(); map3D.clearDigitized(); },
     updateSize() { mapView2D.updateSize(); map3D.resize(); }
@@ -255,10 +289,11 @@ document.addEventListener("DOMContentLoaded", () => {
       Object.assign(urlState, s, { zoom: mapView.getZoom(), base: mapView.getBase() });
       writeHashState(urlState);
       updateMapReadout(s.lat, s.lon, s.h);
+      lotTools?.refreshExtractPreview?.(false);
     }
   });
 
-  initBulkTable({ mapView, getContext });
+  const bulkTable = initBulkTable({ mapView, getContext });
   travTool = initTraverseTool({ mapView, getContext });
   const solarPanel = initSolarPanel({
     mapView,
@@ -269,6 +304,39 @@ document.addEventListener("DOMContentLoaded", () => {
     mapView,
     getContext,
     getCurrentGeo: () => [urlState.lat, urlState.lon, urlState.h]
+  });
+  initProModal();
+  initProjectsUI({ singleConv, bulkTable });
+
+  // Live URL hash synchronization (hashchange)
+  window.addEventListener("hashchange", () => {
+    const next = readHashState();
+    const bad = [];
+    if (next.src) {
+      if (REGISTRY[next.src]) el("src").value = next.src;
+      else {
+        el("src").value = "geo";
+        bad.push(`src="${next.src}"`);
+      }
+    }
+    if (next.dst) {
+      if (REGISTRY[next.dst]) el("dst").value = next.dst;
+      else {
+        el("dst").value = "rso";
+        bad.push(`dst="${next.dst}"`);
+      }
+    }
+    if (bad.length) {
+      showHashNotice(`Unrecognized URL parameter (${bad.join(", ")}) — reverted to default CRS.`);
+    }
+    if (next.gfmt && ["dd", "dms", "ddm"].includes(next.gfmt)) el("gfmt").value = next.gfmt;
+    if (next.base) mapView.setBase(next.base);
+    if (next.lat != null && next.lon != null) {
+      singleConv.setGeo(next.lat, next.lon, true, next.h);
+    } else {
+      singleConv.syncLabels();
+      singleConv.update(false);
+    }
   });
 
   // Load offline WMGEOID04 geoid grid and refresh readout when ready

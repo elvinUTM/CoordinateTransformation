@@ -26,8 +26,11 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
     clearKML() {},
     setFeatures() {},
     clearFeatures() {},
+    setExtractPreview() {},
+    clearExtractPreview() {},
     setDigitized() {},
     clearDigitized() {},
+    getMetersPerPixel() { return 1; },
     updateSize() {}
   };
 
@@ -274,14 +277,59 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       zIndex: 5
     });
 
+    const previewSource = new ol.source.Vector();
+    const lPreview = new ol.layer.Vector({
+      source: previewSource,
+      style: (f) => {
+        const faded = Boolean(f.get("faded"));
+        const isCircle = f.get("shape") === "circle";
+        const lbl = f.get("label") || "";
+        if (isCircle) {
+          return new ol.style.Style({
+            stroke: new ol.style.Stroke({
+              color: faded ? "rgba(11, 92, 74, 0.22)" : "rgba(11, 92, 74, 0.45)",
+              width: 1.5,
+              lineDash: [4, 4]
+            })
+          });
+        }
+        return new ol.style.Style({
+          fill: new ol.style.Fill({
+            color: faded ? "rgba(11, 92, 74, 0.04)" : "rgba(11, 92, 74, 0.10)"
+          }),
+          stroke: new ol.style.Stroke({
+            color: faded ? "rgba(11, 92, 74, 0.45)" : "#0b5c4a",
+            width: faded ? 1.5 : 2.2,
+            lineDash: [8, 5]
+          }),
+          text: lbl
+            ? new ol.style.Text({
+                text: lbl,
+                font: "700 11.5px system-ui",
+                fill: new ol.style.Fill({ color: faded ? "rgba(11, 92, 74, 0.7)" : "#0b5c4a" }),
+                stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 })
+              })
+            : undefined
+        });
+      },
+      zIndex: 7
+    });
+
     const digSource = new ol.source.Vector();
     const lDig = new ol.layer.Vector({
       source: digSource,
       style: (f) => {
         const hex = f.get("color") || "#2563eb";
         const isDraft = Boolean(f.get("draft"));
+        const isBuffer = Boolean(f.get("buffer"));
         const lbl = f.get("label") || "";
         const gType = f.getGeometry().getType();
+        if (isBuffer) {
+          return new ol.style.Style({
+            fill: new ol.style.Fill({ color: `${hex}2e` }),
+            stroke: new ol.style.Stroke({ color: hex, width: 1.4, lineDash: [5, 4] })
+          });
+        }
         if (gType === "Point") {
           return new ol.style.Style({
             image: new ol.style.Circle({
@@ -304,7 +352,7 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
           fill: gType === "Polygon" ? new ol.style.Fill({ color: `${hex}33` }) : undefined,
           stroke: new ol.style.Stroke({
             color: hex,
-            width: isDraft ? 2.5 : 2.5,
+            width: 2.5,
             lineDash: isDraft ? [6, 4] : undefined
           }),
           text: lbl && !isDraft
@@ -322,7 +370,7 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
 
     const map = new ol.Map({
       target: "map",
-      layers: [lOSM, lSAT, lTER, lStates, lFeat, lKml, lBulk, lTrav, lLos, lSun, lMeas, lDig, lPin],
+      layers: [lOSM, lSAT, lTER, lStates, lFeat, lPreview, lKml, lBulk, lTrav, lLos, lSun, lMeas, lDig, lPin],
       view: new ol.View({
         center: ol.proj.fromLonLat([109.5, 4.2]),
         zoom: Number.isFinite(initialZoom) ? initialZoom : 6,
@@ -459,8 +507,11 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       },
       setMeasureMode(enabled) {
         measureMode = Boolean(enabled);
+        translate.setActive(!measureMode);
         const mapEl = document.getElementById("map");
         if (mapEl) mapEl.style.cursor = drawSightlineMode || measureMode ? "crosshair" : "";
+        const mapCol = document.getElementById("mapcol");
+        if (mapCol) mapCol.classList.toggle("drawing-active", measureMode);
       },
       setMeasureGeometry(pts, mode) {
         measSource.clear();
@@ -523,12 +574,83 @@ export function createMapView({ onPickGeo, onSightlinePick, onMeasurePick, onVie
       clearFeatures() {
         featSource.clear();
       },
+      setExtractPreview(preview, { fit = true, faded = false } = {}) {
+        previewSource.clear();
+        if (!preview?.ring?.length) return;
+        const boxCoords = preview.ring.map(([lon, lat]) => ol.proj.fromLonLat([lon, lat]));
+        const boxFeat = new ol.Feature(new ol.geom.Polygon([boxCoords]));
+        boxFeat.set("faded", faded);
+        boxFeat.set("label", preview.label || "");
+        previewSource.addFeature(boxFeat);
+
+        if (preview.center && preview.radiusM > 0) {
+          const center3857 = ol.proj.fromLonLat([preview.center.lon, preview.center.lat]);
+          const cosLat = Math.max(Math.cos((preview.center.lat * Math.PI) / 180), 0.1);
+          const circleFeat = new ol.Feature(new ol.geom.Circle(center3857, preview.radiusM / cosLat));
+          circleFeat.set("shape", "circle");
+          circleFeat.set("faded", faded);
+          previewSource.addFeature(circleFeat);
+        }
+
+        if (fit) {
+          map.getView().fit(boxFeat.getGeometry().getExtent(), {
+            padding: [65, 65, 65, 65],
+            maxZoom: 18,
+            duration: 260
+          });
+        }
+      },
+      clearExtractPreview() {
+        previewSource.clear();
+      },
+      getMetersPerPixel() {
+        const res = map.getView().getResolution() || 1;
+        const c = ol.proj.toLonLat(map.getView().getCenter() || [0, 0]);
+        return res * Math.max(Math.cos((c[1] * Math.PI) / 180), 0.1);
+      },
       setDigitized(features = [], draft = null) {
         digSource.clear();
+        const buildCorridor3857 = (coords, halfM, latRef) => {
+          if (coords.length < 2 || !(halfM > 0)) return null;
+          const cosLat = Math.max(Math.cos((latRef * Math.PI) / 180), 0.1);
+          const hw = halfM / cosLat;
+          const left = [];
+          const right = [];
+          for (let i = 0; i < coords.length; i++) {
+            const dx = i === 0
+              ? coords[1][0] - coords[0][0]
+              : i === coords.length - 1
+                ? coords[i][0] - coords[i - 1][0]
+                : coords[i + 1][0] - coords[i - 1][0];
+            const dy = i === 0
+              ? coords[1][1] - coords[0][1]
+              : i === coords.length - 1
+                ? coords[i][1] - coords[i - 1][1]
+                : coords[i + 1][1] - coords[i - 1][1];
+            const len = Math.hypot(dx, dy);
+            if (len < 1e-6) continue;
+            const nx = -dy / len;
+            const ny = dx / len;
+            left.push([coords[i][0] + nx * hw, coords[i][1] + ny * hw]);
+            right.push([coords[i][0] - nx * hw, coords[i][1] - ny * hw]);
+          }
+          if (left.length < 2) return null;
+          const ring = [...left, ...right.reverse(), left[0]];
+          return new ol.geom.Polygon([ring]);
+        };
         const addItem = (item, isDraft) => {
           const pts = item?.coords || [];
           if (!pts.length) return;
           const coords = pts.map((p) => ol.proj.fromLonLat([p.lon, p.lat]));
+          if (item.type === "LineString" && item.bufferM > 0 && coords.length >= 2) {
+            const bufGeom = buildCorridor3857(coords, item.bufferM, pts[0].lat);
+            if (bufGeom) {
+              const bf = new ol.Feature(bufGeom);
+              bf.set("color", item.color || "#0891b2");
+              bf.set("buffer", true);
+              digSource.addFeature(bf);
+            }
+          }
           let geom = null;
           if (item.type === "Point") {
             geom = new ol.geom.Point(coords[0]);

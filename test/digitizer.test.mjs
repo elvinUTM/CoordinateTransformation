@@ -53,6 +53,8 @@ describe("interactive map digitizer core", () => {
 
     const lineM = computeFeatureMetrics(SAMPLE_FEATURES[1], "cas_johor", forward, { epoch: "2000" });
     assert(lineM.lengthM > 110 && lineM.lengthM < 112);
+    assert(lineM.rowAreaM2 > 2200 && lineM.rowAreaM2 < 2240);
+    assert(lineM.summaryText.includes("ROW "));
 
     const ptM = computeFeatureMetrics(SAMPLE_FEATURES[2], "cas_johor", forward, { epoch: "2000" });
     assert(Number.isFinite(ptM.refE) && Number.isFinite(ptM.refN));

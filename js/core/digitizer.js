@@ -52,17 +52,23 @@ export function computeFeatureMetrics(feature, crsId, forwardFn, ctx = {}) {
     const firstBrg = pts.length >= 2
       ? vincentyInverse(pts[0].lat, pts[0].lon, pts[pts.length - 1].lat, pts[pts.length - 1].lon).fwdAzimuth
       : 0;
+    const bufM = Number(feature.bufferM) > 0 ? Number(feature.bufferM) : 0;
+    const rowAreaM2 = bufM > 0 ? lengthM * (bufM * 2) : 0;
+    const rowAreaAcres = rowAreaM2 / 4046.8564224;
+    const rowTag = bufM > 0 ? ` · ROW ${rowAreaM2.toFixed(0)} m² (${rowAreaAcres.toFixed(3)} ac)` : "";
     return {
       type: "LineString",
       vertexCount: pts.length,
       lengthM,
       lengthFt: lengthM * 3.280839895,
+      rowAreaM2,
+      rowAreaAcres,
       overallBearingDMS: formatAzimuthDMS(firstBrg),
       refLat: pts[midIdx].lat,
       refLon: pts[midIdx].lon,
       refE: projPts[midIdx][0],
       refN: projPts[midIdx][1],
-      summaryText: `${lengthM.toFixed(1)} m (${formatAzimuthDMS(firstBrg)})`
+      summaryText: `${lengthM.toFixed(1)} m (${formatAzimuthDMS(firstBrg)})${rowTag}`
     };
   }
 

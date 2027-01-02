@@ -250,4 +250,31 @@ export function initBulkTable({ mapView, getContext }) {
   addRow(["KL", "3.1390000", "101.6869000", "0"]);
   addRow(["Putrajaya-Sample1", "2.9184544", "101.6625458", "70.564"]);
   addRow([]);
+
+  function getState() {
+    const rows = Array.from(tbEl.rows).map((tr) => [
+      tr.querySelector(".ci")?.value || "",
+      tr.querySelector(".ca")?.value || "",
+      tr.querySelector(".cb")?.value || "",
+      tr.querySelector(".ch")?.value || "0"
+    ]);
+    return {
+      bsrc: bsrcEl.value,
+      bdst: bdstEl.value,
+      rows
+    };
+  }
+
+  function applyState(st) {
+    if (!st) return;
+    if (st.bsrc) bsrcEl.value = st.bsrc;
+    if (st.bdst) bdstEl.value = st.bdst;
+    updateHeaders();
+    tbEl.innerHTML = "";
+    const rows = Array.isArray(st.rows) && st.rows.length ? st.rows : [[]];
+    rows.forEach((r) => addRow(r));
+    convertAll();
+  }
+
+  return { getState, applyState, convertAll };
 }

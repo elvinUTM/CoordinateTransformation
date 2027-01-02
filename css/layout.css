@@ -111,17 +111,32 @@ aside {
 }
 
 @media (max-width: 920px) {
+  body {
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+  }
+
   .app {
     display: block;
-    overflow: auto;
+    overflow: visible;
+    flex: 1 0 auto;
   }
 
   aside {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    overflow: visible;
+    padding-bottom: 24px;
   }
 
   #mapcol {
-    height: 48vh;
+    height: 55vh;
+    min-height: 360px;
+  }
+
+  .disclaimer-bar {
+    position: static;
+    padding: 8px 12px;
   }
 }

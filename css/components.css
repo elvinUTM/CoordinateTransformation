@@ -365,8 +365,264 @@ td.os {
   color: var(--mut);
   background: var(--card);
   border-top: 1px solid var(--line);
-  padding: 4px 14px;
+  padding: 5px 14px;
   text-align: center;
+  flex-shrink: 0;
+}
+
+.coord-val {
+  white-space: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-warn {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+}
+
+.warn-banner {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #92400e;
+  border-radius: 6px;
+  padding: 6px 9px;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
+.hash-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  background: rgba(245, 158, 11, 0.16);
+  border-bottom: 1px solid rgba(217, 119, 6, 0.4);
+  color: #92400e;
+  font-size: 12.5px;
+}
+
+.hash-notice[hidden] {
+  display: none;
+}
+
+.pro-btn {
+  background: var(--acc);
+  color: var(--accT);
+  border-color: var(--acc);
+  font-weight: 700;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modal-backdrop[hidden] {
+  display: none;
+}
+
+.modal-card {
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+  width: 100%;
+  max-width: 460px;
+  max-height: 86vh;
+  overflow-y: auto;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28);
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pro-list {
+  margin: 10px 0 12px;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pro-list li {
+  margin-bottom: 5px;
+}
+
+.pro-price {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.pro-price strong {
+  font-size: 17px;
+  color: var(--acc);
+}
+
+.pro-form-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.pro-form-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.pro-form-row button {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.proj-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.proj-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.proj-meta {
+  min-width: 0;
+}
+
+.proj-meta b {
+  display: block;
+  font-size: 13px;
+}
+
+.proj-meta small {
+  color: var(--mut);
+  font-size: 11px;
+}
+
+.proj-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.proj-actions button {
+  margin: 0;
+}
+
+.map-draw-bar {
+  position: absolute;
+  z-index: 12;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 20px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  background: var(--card);
+  color: var(--ink);
+  border: 2px solid var(--acc);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+.map-draw-bar[hidden] {
+  display: none;
+}
+
+.map-draw-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.map-draw-actions button {
+  margin: 0;
+}
+
+#mapcol.drawing-active .mt {
+  opacity: 0.15;
+  pointer-events: none;
+}
+
+.two > div,
+.three > div {
+  min-width: 0;
+}
+
+input[type="date"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 480px) {
+  .row {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .row .nm {
+    flex: 1 1 auto;
+  }
+
+  .row .cp {
+    order: 2;
+  }
+
+  .row .vv {
+    order: 3;
+    flex: 1 0 100%;
+    text-align: left;
+  }
+
+  .coord-val,
+  .vv small.mono {
+    white-space: nowrap;
+    overflow-wrap: normal;
+    overflow-x: auto;
+    font-size: 13px;
+  }
+
+  .mt {
+    left: 42px;
+    max-width: calc(100% - 50px);
+  }
+
+  .mt input {
+    width: 140px;
+  }
 }
 
 .los-chart {

@@ -83,6 +83,20 @@ describe("GIS features (OSM Overpass extraction & export)", () => {
       () => fetchOsmFeatures(b, { fetchImpl: async () => ({ ok: false, status: 429 }) }),
       /429/
     );
+
+    await assert.rejects(
+      () => fetchOsmFeatures(b, {
+        timeoutMs: 15,
+        fetchImpl: (_url, init) => new Promise((_, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        })
+      }),
+      /timed out/
+    );
   });
 
   it("exports valid GeoJSON and strict AutoCAD R12 DXF (no LWPOLYLINE / code 90) with contours & 3DFACE terrain", () => {

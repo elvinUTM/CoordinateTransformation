@@ -88,4 +88,41 @@ describe("terrain & contour generator", () => {
     const flatContours = generateContours(grid, 2, 5);
     assert.equal(flatContours.features.length, 0);
   });
+
+  it("categorizes timeout, network, and HTTP errors in fetchElevationGrid", async () => {
+    const bounds = { south: 3.15, west: 101.70, north: 3.16, east: 101.71 };
+    await assert.rejects(
+      () => fetchElevationGrid(bounds, {
+        cols: 3,
+        rows: 3,
+        timeoutMs: 15,
+        fetchImpl: (_url, init) => new Promise((_, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        })
+      }),
+      (err) => err.category === "timeout" && /timed out/.test(err.message)
+    );
+
+    await assert.rejects(
+      () => fetchElevationGrid(bounds, {
+        cols: 3,
+        rows: 3,
+        fetchImpl: async () => { throw new Error("ECONNREFUSED"); }
+      }),
+      (err) => err.category === "network" && /network error/i.test(err.message)
+    );
+
+    await assert.rejects(
+      () => fetchElevationGrid(bounds, {
+        cols: 3,
+        rows: 3,
+        fetchImpl: async () => ({ ok: false, status: 503 })
+      }),
+      (err) => err.category === "http" && /503/.test(err.message)
+    );
+  });
 });

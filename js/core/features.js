@@ -109,7 +109,7 @@ export function parseOverpassToGeoJSON(data) {
 }
 
 /**
- * Fetch OSM footprints from Overpass API with optional DI fetchImpl.
+ * Fetch OSM footprints from Overpass API with timeout, error categorization, and optional DI fetchImpl.
  */
 export async function fetchOsmFeatures(bounds, opts = {}) {
   const {
@@ -118,6 +118,7 @@ export async function fetchOsmFeatures(bounds, opts = {}) {
     waterways = false,
     railways = false,
     power = false,
+    timeoutMs = 25000,
     endpoint = DEFAULT_OVERPASS_URL,
     fetchImpl = globalThis.fetch
   } = opts;
@@ -125,19 +126,41 @@ export async function fetchOsmFeatures(bounds, opts = {}) {
     throw new Error("Fetch API is unavailable in this environment.");
   }
   const query = buildOverpassQuery(bounds, { buildings, roads, waterways, railways, power });
-  const resp = await fetchImpl(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-      Accept: "application/json"
-    },
-    body: `data=${encodeURIComponent(query)}`
-  });
-  if (!resp.ok) {
-    throw new Error(`Overpass API returned HTTP ${resp.status}. Try again in a moment.`);
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let timer = null;
+  if (controller && timeoutMs > 0) {
+    timer = setTimeout(() => controller.abort(), timeoutMs);
   }
-  const json = await resp.json();
-  return parseOverpassToGeoJSON(json);
+  try {
+    const resp = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        Accept: "application/json"
+      },
+      body: `data=${encodeURIComponent(query)}`,
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    if (!resp.ok) {
+      const err = new Error(`Overpass API returned HTTP ${resp.status}. Please retry in a moment.`);
+      err.category = "http";
+      throw err;
+    }
+    const json = await resp.json();
+    return parseOverpassToGeoJSON(json);
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      const e = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s (Overpass server busy). Click Retry.`);
+      e.category = "timeout";
+      throw e;
+    }
+    if (err?.category) throw err;
+    const e = new Error(`Network error (${err?.message || "offline"}). Check connection and click Retry.`);
+    e.category = "network";
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /**

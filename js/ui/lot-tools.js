@@ -14,19 +14,20 @@ import {
   summarizeFeatures,
   exportFeaturesGeoJSON,
   exportFeaturesDXF
-} from "../core/features.js?v=16";
+} from "../core/features.js?v=19";
 import {
   fetchElevationGrid,
   generateContours,
   buildTerrainMeshTriangles
-} from "../core/terrain.js?v=16";
+} from "../core/terrain.js?v=20";
 import {
   DIGITIZER_LAYERS,
   computeFeatureMetrics,
   exportDigitizedGeoJSON,
   exportDigitizedCSV,
   exportDigitizedDXF
-} from "../core/digitizer.js?v=17";
+} from "../core/digitizer.js?v=19";
+import { sanitizeFeatureName, buildBboxPreviewGeometry } from "../core/validation.js?v=19";
 
 export function initLotTools({ mapView, getContext, getCurrentGeo }) {
   const el = (id) => document.getElementById(id);
@@ -170,11 +171,30 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
 
   let extractedGeoJSON = null;
   let extractedTerrainTriangles = [];
+  let previewActive = false;
+  let previewFaded = false;
 
   if (featCrsEl) {
     featCrsEl.innerHTML = buildSelectOptionsHTML();
     featCrsEl.value = "rso";
   }
+
+  function showExtractPreview({ fit = true, faded = false } = {}) {
+    const g = getCurrentGeo?.();
+    if (!g || !Number.isFinite(g[0]) || !Number.isFinite(g[1])) return;
+    const radiusM = Number(featRadiusEl?.value) || 200;
+    const preview = buildBboxPreviewGeometry(g[0], g[1], radiusM);
+    previewActive = true;
+    previewFaded = faded;
+    mapView.setExtractPreview(preview, { fit, faded });
+    if (featStatusEl && !faded) {
+      featStatusEl.textContent = `Previewing ${preview.label} around pin. Click Fetch around pin to extract.`;
+    }
+  }
+
+  featRadiusEl?.addEventListener("change", () => {
+    showExtractPreview({ fit: true, faded: false });
+  });
 
   function downloadText(filename, content, mime) {
     const blob = new Blob([content], { type: mime });
@@ -185,7 +205,7 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
 
-  featFetchBtn?.addEventListener("click", async () => {
+  async function runFetchExtract() {
     const g = getCurrentGeo?.();
     if (!g) return;
     const radiusM = Number(featRadiusEl?.value) || 200;
@@ -202,13 +222,14 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     if (autoGrid && featCrsEl && featCrsEl.value === "rso") {
       featCrsEl.value = autoGrid;
     }
+    showExtractPreview({ fit: true, faded: false });
     featFetchBtn.disabled = true;
     featFetchBtn.textContent = "Fetching...";
-    if (featStatusEl) featStatusEl.textContent = `Fetching GIS & terrain (${radiusM} m radius)...`;
+    if (featStatusEl) featStatusEl.textContent = `Loading GIS & terrain (${radiusM} m radius · ${radiusM * 2} × ${radiusM * 2} m)...`;
     try {
       const bounds = boundsAroundPoint(g[0], g[1], radiusM);
       const osmPromise = buildings || roads
-        ? fetchOsmFeatures(bounds, { buildings, roads })
+        ? fetchOsmFeatures(bounds, { buildings, roads, timeoutMs: 25000 })
         : Promise.resolve({ type: "FeatureCollection", features: [] });
       const elevPromise = wantContours || wantTerrain
         ? fetchElevationGrid(bounds, { cols: 15, rows: 15 })
@@ -230,6 +251,7 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
       const counts = summarizeFeatures(extractedGeoJSON);
       const hasAny = counts.total > 0 || extractedTerrainTriangles.length > 0;
       mapView.setFeatures(extractedGeoJSON);
+      showExtractPreview({ fit: false, faded: true });
       if (featGeoJsonBtn) featGeoJsonBtn.disabled = counts.total === 0;
       if (featDxfBtn) featDxfBtn.disabled = !hasAny;
 
@@ -240,17 +262,24 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
         if (wantContours) parts.push(`${counts.contours} contour(s) @ ${contourInt}m`);
         if (wantTerrain) parts.push(`${extractedTerrainTriangles.length} 3DFACE terrain mesh`);
         const elevRange = elevGrid ? ` · Elev ${elevGrid.minZ.toFixed(1)}–${elevGrid.maxZ.toFixed(1)} m` : "";
-        featStatusEl.textContent = hasAny
+        featStatusEl.innerHTML = hasAny
           ? `Extracted ${parts.join(", ")}${elevRange}. Ready to export.`
-          : "No features found in this radius. Try increasing the radius.";
+          : 'No mapped features found in this radius (no data). Try increasing the radius. <button class="g sm" id="featRetryBtn" type="button">Retry</button>';
+        el("featRetryBtn")?.addEventListener("click", runFetchExtract);
       }
     } catch (err) {
-      if (featStatusEl) featStatusEl.innerHTML = `<span class="w">${err.message}</span>`;
+      const cat = err?.category ? `[${err.category}] ` : "";
+      if (featStatusEl) {
+        featStatusEl.innerHTML = `<span class="w">${cat}${err?.message || "Fetch failed."}</span> <button class="g sm" id="featRetryBtn" type="button">Retry</button>`;
+        el("featRetryBtn")?.addEventListener("click", runFetchExtract);
+      }
     } finally {
       featFetchBtn.disabled = false;
       featFetchBtn.textContent = "Fetch around pin";
     }
-  });
+  }
+
+  featFetchBtn?.addEventListener("click", runFetchExtract);
 
   featGeoJsonBtn?.addEventListener("click", () => {
     if (!extractedGeoJSON) return;
@@ -276,7 +305,10 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
   featClrBtn?.addEventListener("click", () => {
     extractedGeoJSON = null;
     extractedTerrainTriangles = [];
+    previewActive = false;
+    previewFaded = false;
     mapView.clearFeatures();
+    mapView.clearExtractPreview();
     if (featGeoJsonBtn) featGeoJsonBtn.disabled = true;
     if (featDxfBtn) featDxfBtn.disabled = true;
     if (featStatusEl) featStatusEl.textContent = "Cleared.";
@@ -296,6 +328,11 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
   const digGjBtn = el("digGjBtn");
   const digCsvBtn = el("digCsvBtn");
   const digClrBtn = el("digClrBtn");
+  const mapDrawBar = el("mapDrawBar");
+  const mapDrawStatus = el("mapDrawStatus");
+  const mapDrawUndo = el("mapDrawUndo");
+  const mapDrawFinish = el("mapDrawFinish");
+  const mapDrawCancel = el("mapDrawCancel");
 
   function activeDigCrs() {
     if (featCrsEl?.value && featCrsEl.value !== "rso") return featCrsEl.value;
@@ -312,14 +349,25 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
 
   function syncDigitizerUI() {
     const drawing = mode === "digitize" && Boolean(digDraft);
+    const minPts = digDraft?.type === "Polygon" ? 3 : 2;
+    const canFinish = drawing && digDraft.coords.length >= minPts;
+    const canUndo = drawing && digDraft.coords.length > 0;
+
     if (digStartBtn) {
       digStartBtn.textContent = drawing ? "Drawing..." : "Start drawing";
       digStartBtn.classList.toggle("g", drawing);
     }
-    if (digUndoBtn) digUndoBtn.disabled = !drawing || !digDraft.coords.length;
+    if (digUndoBtn) digUndoBtn.disabled = !canUndo;
     if (digCancelBtn) digCancelBtn.disabled = !drawing;
-    const minPts = digDraft?.type === "Polygon" ? 3 : 2;
-    if (digFinishBtn) digFinishBtn.disabled = !drawing || digDraft.coords.length < minPts;
+    if (digFinishBtn) digFinishBtn.disabled = !canFinish;
+
+    // Sync floating mobile/map drawing bar
+    if (mapDrawBar) mapDrawBar.hidden = !drawing;
+    if (mapDrawUndo) mapDrawUndo.disabled = !canUndo;
+    if (mapDrawFinish) mapDrawFinish.disabled = !canFinish;
+    if (mapDrawStatus && drawing) {
+      mapDrawStatus.textContent = `${digDraft.name} (${digDraft.coords.length} pt${digDraft.coords.length === 1 ? "" : "s"})`;
+    }
 
     const hasItems = digitizedFeatures.length > 0;
     if (digDxfBtn) digDxfBtn.disabled = !hasItems;
@@ -335,15 +383,20 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
       } else {
         const crsId = activeDigCrs();
         const ctx = getContext();
+        const mpp = mapView.getMetersPerPixel?.() || 1;
         digListEl.innerHTML = digitizedFeatures
           .map((f, idx) => {
             const m = computeFeatureMetrics(f, crsId, forward, ctx);
             const bufTag = f.bufferM > 0 ? ` · ±${f.bufferM}m` : "";
+            const zoomHint = f.bufferM > 0 && (f.bufferM * 2) / mpp < 2
+              ? '<div class="note" style="color:var(--pin)">Zoom in to view ROW corridor</div>'
+              : "";
             return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border:1px solid var(--bd);border-radius:6px;margin-bottom:4px;font-size:12px">
               <div style="min-width:0">
                 <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${f.color};margin-right:5px"></span>
                 <b>${f.name}</b> <span style="opacity:.7">[${f.layer}${bufTag}]</span><br>
                 <span class="mono" style="font-size:11px;opacity:.85">${m?.summaryText || ""}</span>
+                ${zoomHint}
               </div>
               <button class="x g sm dig-del" data-idx="${idx}" type="button" aria-label="Delete digitized feature">✕</button>
             </div>`;
@@ -356,8 +409,7 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
   function startDigitizing() {
     const layerKey = digLayerEl?.value || "PONDS";
     const meta = DIGITIZER_LAYERS[layerKey] || DIGITIZER_LAYERS.PONDS;
-    const rawName = digNameEl?.value.trim();
-    const name = rawName || `${meta.label.split(" ")[0]} ${digSeq}`;
+    const name = sanitizeFeatureName(digNameEl?.value, `${meta.label.split(" ")[0]} ${digSeq}`);
     const bufferM = meta.geom === "LineString" ? Math.max(0, parseFloat(digBufEl?.value) || 0) : 0;
 
     // Exit measure mode if active
@@ -403,14 +455,19 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     syncDigitizerUI();
   }
 
-  digStartBtn?.addEventListener("click", startDigitizing);
-  digFinishBtn?.addEventListener("click", finishDigitizing);
-  digCancelBtn?.addEventListener("click", cancelDigitizing);
-  digUndoBtn?.addEventListener("click", () => {
+  function undoDigitizePoint() {
     if (!digDraft?.coords.length) return;
     digDraft.coords.pop();
     syncDigitizerUI();
-  });
+  }
+
+  digStartBtn?.addEventListener("click", startDigitizing);
+  digFinishBtn?.addEventListener("click", finishDigitizing);
+  digCancelBtn?.addEventListener("click", cancelDigitizing);
+  digUndoBtn?.addEventListener("click", undoDigitizePoint);
+  mapDrawFinish?.addEventListener("click", finishDigitizing);
+  mapDrawCancel?.addEventListener("click", cancelDigitizing);
+  mapDrawUndo?.addEventListener("click", undoDigitizePoint);
 
   digListEl?.addEventListener("click", (e) => {
     const btn = e.target.closest(".dig-del");
@@ -471,8 +528,12 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
         }
         const crsId = activeDigCrs();
         const m = computeFeatureMetrics(digDraft, crsId, forward, getContext());
+        const mpp = mapView.getMetersPerPixel?.() || 1;
+        const zoomWarn = digDraft.bufferM > 0 && (digDraft.bufferM * 2) / mpp < 2
+          ? ' · <span class="w">Zoom in to view ROW corridor</span>'
+          : "";
         if (digStatusEl && m) {
-          digStatusEl.innerHTML = `Tracing <b>${digDraft.name}</b>: ${digDraft.coords.length} pt(s) — <span class="mono">${m.summaryText}</span>`;
+          digStatusEl.innerHTML = `Tracing <b>${digDraft.name}</b>: ${digDraft.coords.length} pt(s) — <span class="mono">${m.summaryText}</span>${zoomWarn}`;
         }
         syncDigitizerUI();
         return true;
@@ -483,6 +544,11 @@ export function initLotTools({ mapView, getContext, getCurrentGeo }) {
     },
     isMeasuring() {
       return Boolean(mode);
+    },
+    refreshExtractPreview(fit = false) {
+      if (previewActive) {
+        showExtractPreview({ fit, faded: previewFaded });
+      }
     }
   };
 }

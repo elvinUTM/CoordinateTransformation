@@ -30,6 +30,7 @@ export async function fetchElevationGrid(bounds, opts = {}) {
       rows = 15,
       endpoint = DEFAULT_ELEV_URL,
       fetchImpl = globalThis.fetch,
+      timeoutMs = 25000,
       retryDelayMs = 1200
     } = opts;
   if (typeof fetchImpl !== "function") {
@@ -50,21 +51,49 @@ export async function fetchElevationGrid(bounds, opts = {}) {
     batches.push(flatPts.slice(k, k + batchSize));
   }
 
+  const doFetchWithTimeout = async (url) => {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    let timer = null;
+    if (controller && timeoutMs > 0) {
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+    }
+    try {
+      return await fetchImpl(url, controller ? { signal: controller.signal } : undefined);
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        const e = new Error(`Elevation request timed out after ${Math.round(timeoutMs / 1000)}s. Click Retry.`);
+        e.category = "timeout";
+        throw e;
+      }
+      const e = new Error(`Elevation network error (${err?.message || "offline"}). Check connection and click Retry.`);
+      e.category = "network";
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+
   const batchResults = [];
   for (let b = 0; b < batches.length; b++) {
     const pts = batches[b];
     const latStr = pts.map((p) => p[0].toFixed(6)).join(",");
     const lonStr = pts.map((p) => p[1].toFixed(6)).join(",");
     const url = `${endpoint}?latitude=${latStr}&longitude=${lonStr}`;
-    let resp = await fetchImpl(url);
+    let resp = await doFetchWithTimeout(url);
     if (resp.status === 429) {
       await new Promise((res) => setTimeout(res, retryDelayMs));
-      resp = await fetchImpl(url);
+      resp = await doFetchWithTimeout(url);
     }
-    if (!resp.ok) throw new Error(`Elevation API returned HTTP ${resp.status}.`);
+    if (!resp.ok) {
+      const err = new Error(`Elevation API returned HTTP ${resp.status}. Please retry in a moment.`);
+      err.category = "http";
+      throw err;
+    }
     const data = await resp.json();
     if (!Array.isArray(data.elevation) || data.elevation.length !== pts.length) {
-      throw new Error("Unexpected elevation grid response.");
+      const err = new Error("Unexpected elevation grid response.");
+      err.category = "http";
+      throw err;
     }
     batchResults.push(data.elevation);
     if (b + 1 < batches.length && opts.fetchImpl == null) {
